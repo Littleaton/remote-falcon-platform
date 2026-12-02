@@ -486,6 +486,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .car-plum { background: #75405c; }.car-green { background: #4e5d32; }.car-slate { background: #526064; }
 .car-watch { opacity: 0; }
 .car-through { bottom: 18px; opacity: 0; transform: scale(.84) scaleX(-1); }
+.christmas-roadside, .car-gift { display: none; }
 
 .pumpkin-row { position: absolute; z-index: 8; left: 0; right: 0; height: 82px; pointer-events: none; }
 .pumpkin-prop { position: absolute; left: var(--pumpkin-x, 50%); bottom: var(--pumpkin-y, 0); width: clamp(48px, 5.2vw, 74px); display: block; transform: translateX(-50%) rotate(var(--pumpkin-tilt, 0deg)) scale(var(--pumpkin-scale, 1)); transform-origin: 50% 100%; }
@@ -814,20 +815,119 @@ button, a { -webkit-tap-highlight-color: transparent; }
 
 :root:not([data-season="halloween"]) .visit-ghost,
 :root:not([data-season="halloween"]) .pumpkin-row { display: none; }
-:root[data-season="veterans"] .visit-live-scene,
-:root[data-season="christmas"] .visit-live-scene {
+:root[data-season="veterans"] .visit-live-scene {
   background:
     linear-gradient(180deg, rgba(1, 6, 14, .06), rgba(1, 7, 12, .18)),
     var(--visit-live-image) center / cover no-repeat;
+}
+:root[data-season="christmas"] .visit-live-scene { background: #9baac3; }
+:root[data-season="christmas"] .visit-live-scene::before {
+  position: absolute;
+  inset: 0 0 216px;
+  content: "";
+  background: linear-gradient(180deg, rgba(1,6,14,.03), rgba(1,7,12,.12)), var(--visit-live-image) center / cover no-repeat;
 }
 :root[data-season="veterans"] .visit-sky,
 :root[data-season="veterans"] .visit-house,
 :root[data-season="veterans"] .visit-roadway,
 :root[data-season="christmas"] .visit-sky,
-:root[data-season="christmas"] .visit-house,
-:root[data-season="christmas"] .visit-roadway { display: none; }
+:root[data-season="christmas"] .visit-house { display: none; }
 :root[data-season="veterans"] .visit-night { border-color: rgba(216,225,239,.32); background: #030914; }
 :root[data-season="christmas"] .visit-night { border-color: rgba(239,184,62,.32); background: #03100c; }
+
+/* A plowed Christmas street uses the same passing and watching traffic as October. */
+:root[data-season="christmas"] .visit-roadway {
+  border-top: 7px solid #dce9ea;
+  border-bottom: 8px solid #dce9ea;
+  background:
+    radial-gradient(ellipse at 17% 0, rgba(218,58,64,.14), transparent 40%),
+    radial-gradient(ellipse at 76% 100%, rgba(45,158,112,.14), transparent 42%),
+    repeating-linear-gradient(97deg, transparent 0 76px, rgba(220,239,244,.025) 77px 78px, transparent 79px 143px),
+    linear-gradient(180deg, #26383d, #17272d 50%, #101f25);
+  box-shadow: 0 -5px 0 rgba(248,252,255,.65), 0 -14px 28px rgba(7,19,24,.55), inset 0 8px 16px rgba(214,238,244,.08);
+}
+:root[data-season="christmas"] .visit-roadway::after { border-color: rgba(231,243,245,.45); }
+:root[data-season="christmas"] .road-center-line { opacity: .8; }
+:root[data-season="christmas"] .visit-car {
+  width: clamp(68px, 9vw, 116px);
+  background: radial-gradient(circle, #ffe8a0 0 1px, transparent 2px) 4px 8px / 14px 6px repeat-x, var(--car-paint);
+  border-color: rgba(255,244,215,.35);
+}
+:root[data-season="christmas"] .car-plum { --car-paint: #b63240; }
+:root[data-season="christmas"] .car-green { --car-paint: #236a50; }
+:root[data-season="christmas"] .car-slate { --car-paint: #c3aa70; }
+:root[data-season="christmas"] .visit-car::before { background: linear-gradient(180deg, #edf5f7 0 4px, var(--car-paint) 5px); }
+:root[data-season="christmas"] .car-gift {
+  position: absolute;
+  display: block;
+  left: 41%;
+  top: -31px;
+  width: 22px;
+  height: 16px;
+  border: 1px solid rgba(255,241,192,.65);
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent 40%, #ffe1a0 40% 58%, transparent 58%), linear-gradient(transparent 35%, #ffe1a0 35% 54%, transparent 54%), #c7444e;
+}
+:root[data-season="christmas"] .car-gift::before {
+  position: absolute;
+  top: -6px;
+  left: 5px;
+  width: 9px;
+  height: 5px;
+  content: "";
+  border: 2px solid #ffe1a0;
+  border-radius: 50%;
+}
+:root[data-season="christmas"] .christmas-roadside {
+  position: absolute;
+  z-index: 8;
+  display: block;
+  bottom: 216px;
+  left: 0;
+  right: 0;
+  height: 100px;
+  pointer-events: none;
+}
+.christmas-roadside::after {
+  position: absolute;
+  right: 0;
+  bottom: -2px;
+  left: 0;
+  height: 7px;
+  content: "";
+  background: radial-gradient(circle at 6px 3px, #ff776e 0 2px, transparent 3px) 0 0 / 60px 7px repeat-x, radial-gradient(circle at 26px 3px, #ffe3a1 0 2px, transparent 3px) 0 0 / 60px 7px repeat-x, radial-gradient(circle at 46px 3px, #7fe0b0 0 2px, transparent 3px) 0 0 / 60px 7px repeat-x;
+  filter: drop-shadow(0 0 4px rgba(255,226,154,.8));
+}
+.roadside-tree {
+  position: absolute;
+  bottom: 0;
+  left: 6%;
+  width: clamp(40px, 5vw, 68px);
+  height: clamp(56px, 7vw, 96px);
+  background: radial-gradient(circle at 48% 30%, #fff0ba 0 1.5px, transparent 3px), radial-gradient(circle at 30% 64%, #ff8b7a 0 2px, transparent 3px), radial-gradient(circle at 67% 77%, #ffe7a1 0 2px, transparent 3px), repeating-linear-gradient(165deg, transparent 0 18%, rgba(238,248,249,.9) 19% 23%, transparent 24% 30%), linear-gradient(90deg, #17483c, #28765b 50%, #10382e);
+  clip-path: polygon(50% 0, 74% 30%, 63% 30%, 88% 59%, 75% 59%, 100% 92%, 56% 92%, 56% 100%, 44% 100%, 44% 92%, 0 92%, 25% 59%, 12% 59%, 37% 30%, 26% 30%);
+}
+.roadside-tree:nth-child(2) { left: 24%; width: clamp(30px, 4vw, 52px); height: clamp(46px, 5.5vw, 72px); }
+.roadside-tree:nth-child(3) { left: auto; right: 23%; height: clamp(52px, 6vw, 82px); }
+.roadside-tree:nth-child(4) { left: auto; right: 5%; }
+.roadside-cane {
+  position: absolute;
+  bottom: 0;
+  left: 17%;
+  width: 18px;
+  height: 43px;
+  background: url('./assets/roadside-candy-cane.svg') center / contain no-repeat;
+  filter: drop-shadow(0 0 5px rgba(255,222,167,.4));
+}
+.roadside-cane:nth-child(6) { left: 39%; }
+.roadside-cane:nth-child(7) { left: auto; right: 39%; }
+.roadside-cane:nth-child(8) { left: auto; right: 16%; }
+@media (max-width: 700px) {
+  :root[data-season="christmas"] .visit-night { height: 520px; }
+  :root[data-season="christmas"] .visit-live-scene::before { bottom: 230px; }
+  :root[data-season="christmas"] .christmas-roadside { bottom: 230px; }
+}
+
 :root[data-season="veterans"] .visit-intro h2 { color: #f5f1e8; text-shadow: -2px 0 18px rgba(199,47,63,.24), 2px 0 22px rgba(49,94,170,.34); }
 :root[data-season="christmas"] .visit-intro h2 { color: #efc75b; text-shadow: 0 0 28px rgba(215,57,63,.24); }
 :root[data-season="veterans"] .closed-sign { border-color: rgba(216,225,239,.52); background: linear-gradient(145deg, rgba(7,18,36,.95), rgba(15,25,43,.93)); }

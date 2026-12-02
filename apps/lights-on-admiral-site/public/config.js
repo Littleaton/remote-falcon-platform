@@ -146,7 +146,7 @@ export const SITE_CONFIG = {
       aboutImage: './assets/hero-house-christmas-v1.jpg',
       aboutAlt: 'The Lights On Admiral house glowing with Christmas lights after a snowfall',
       aboutCaption: 'A little curbside Christmas wonder.',
-      visitImage: './assets/visit-house-christmas-v1.jpg',
+      visitImage: './assets/visit-house-christmas-v2.jpg',
       closedImage: './assets/admiral-gates-closed-christmas-v1.jpg',
       visitLiveDescription: 'Cars arrive at the Christmas show while the snow-bright house shimmers in red, green, and gold.'
     }

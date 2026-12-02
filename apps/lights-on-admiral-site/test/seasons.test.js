@@ -48,7 +48,7 @@ test('ships compressed hero, visit, and resting artwork for both new seasonal th
     'hero-house-veterans-v1.jpg',
     'hero-house-christmas-v1.jpg',
     'visit-house-veterans-v1.jpg',
-    'visit-house-christmas-v1.jpg',
+    'visit-house-christmas-v2.jpg',
     'admiral-gates-closed-veterans-v1.jpg',
     'admiral-gates-closed-christmas-v1.jpg'
   ]) {

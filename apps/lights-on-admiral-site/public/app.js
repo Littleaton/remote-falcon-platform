@@ -1,4 +1,4 @@
-import { SITE_CONFIG } from './config.js?v=20261013-seasons4';
+import { SITE_CONFIG } from './config.js?v=20261201-christmas-setback1';
 import {
   RemoteFalconError,
   fetchShow,
@@ -219,13 +219,13 @@ function startFlyingGhost() {
 function startVisitTraffic() {
   const throughCars = $$('.car-through');
   const watchCars = $$('.car-watch');
-  if (!throughCars.length || !watchCars.length || document.documentElement.dataset.season !== 'halloween') return;
+  if (!throughCars.length || !watchCars.length || !['halloween', 'christmas'].includes(document.documentElement.dataset.season)) return;
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
   const randomBetween = (minimum, maximum) => minimum + Math.random() * (maximum - minimum);
   const wait = (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
   const shuffled = (items) => [...items].sort(() => Math.random() - 0.5);
-  const showIsLive = () => document.documentElement.dataset.showRunning === 'true';
+  const showIsLive = () => $('#visit-night').classList.contains('is-show-live');
   const animateCar = async (car, keyframes, options, finalState) => {
     if (!car.isConnected) return;
     const animation = car.animate(keyframes, { ...options, fill: 'forwards' });
