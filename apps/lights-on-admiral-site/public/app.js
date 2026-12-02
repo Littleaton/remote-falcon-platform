@@ -11,11 +11,12 @@ import {
   viewerFeatures,
   voteTimeForSong,
   votesForSong
-} from './api.js?v=20261009-rf-flags1';
+} from './api.js?v=20261111-pulsemesh-playback1';
 import { choosePerformer } from './performers.js';
 import { localArtworkForSong } from './song-artwork.js?v=20261012-song-art1';
 import { clampSongIndex, posterTheme } from './song-posters.js?v=20261012-song-deck1';
 import { dateFromPreview, seasonForDate } from './seasons.js?v=20261013-seasons4';
+import { showForSeason } from './song-visibility.js?v=20261201-christmas-songs1';
 
 const state = {
   show: null,
@@ -596,6 +597,10 @@ function showIsRunning() {
   return isShowRunning(state.show, { lastPlaybackAt: state.lastPlaybackAt });
 }
 
+function visibleShow() {
+  return showForSeason(state.show, getSeason(), { running: showIsRunning() });
+}
+
 function canInteract() {
   return viewerFeatures(state.show).controlsEnabled && showIsRunning();
 }
@@ -675,7 +680,7 @@ function stopPulseMesh(message = '') {
 }
 
 function renderStatus() {
-  const show = state.show;
+  const show = visibleShow();
   const card = $('#signal-card');
   const running = showIsRunning();
   renderVisitScene(running);
@@ -728,19 +733,20 @@ function renderVisitScene(running) {
 function renderQueue() {
   const panel = $('.queue-panel');
   const layout = $('.song-layout');
-  const features = viewerFeatures(state.show);
-  const queue = state.show?.queue || [];
-  const hasVotes = features.voting && (state.show?.sequences || []).some((song) => votesForSong(state.show, song) > 0);
+  const show = visibleShow();
+  const features = viewerFeatures(show);
+  const queue = show?.queue || [];
+  const hasVotes = features.voting && (show?.sequences || []).some((song) => votesForSong(show, song) > 0);
   const visible = (features.jukebox || features.voting) && (showIsRunning() || queue.length > 0 || hasVotes);
   panel.hidden = !visible;
   layout.classList.toggle('is-browse-only', !visible);
-  if (!visible || !state.show) return;
+  if (!visible || !show) return;
 
   const list = $('#queue-list');
 
   if (features.voting) {
-    const leaders = state.show.sequences
-      .map((song) => ({ song, votes: votesForSong(state.show, song) }))
+    const leaders = show.sequences
+      .map((song) => ({ song, votes: votesForSong(show, song) }))
       .filter((entry) => entry.votes > 0)
       .sort((a, b) => b.votes - a.votes || songVoteTime(a.song) - songVoteTime(b.song));
     $('#queue-label').textContent = 'Live voting';
@@ -786,15 +792,16 @@ function renderQueue() {
 }
 
 function filteredSongs() {
-  if (!state.show) return [];
-  return orderedSongsForDisplay(state.show.sequences.filter((song) => {
+  const show = visibleShow();
+  if (!show) return [];
+  return orderedSongsForDisplay(show.sequences.filter((song) => {
     const haystack = `${songTitle(song)} ${song.artist || ''}`.toLowerCase();
     return haystack.includes(state.query);
   }));
 }
 
 function updatePlaylistPresentation(songCount) {
-  const browse = state.playlistView === 'browse';
+  const browse = state.playlistView === 'browse' && songCount > 0;
   const grid = $('#song-grid');
   grid.classList.toggle('is-browse-view', browse);
   grid.classList.toggle('is-grid-view', !browse);
@@ -914,9 +921,25 @@ function renderSongs() {
     return;
   }
 
+  const show = visibleShow();
   const songs = filteredSongs();
   state.songIndex = clampSongIndex(state.songIndex, songs.length);
   const fresh = showIsRunning();
+  const christmasPending = getSeason() === 'christmas' && !fresh && !show.sequences.length;
+  $('#song-toolbar').hidden = christmasPending;
+  $('.playlist-view-switch').classList.toggle('is-hidden', christmasPending);
+  const season = SITE_CONFIG.seasons[getSeason()];
+  $('#songs-title').textContent = christmasPending ? 'Christmas music is on the way.' : season.songHeading || 'Choose the next track.';
+  if (christmasPending) {
+    grid.innerHTML = '<div class="empty-state"><h3>The Christmas playlist is being prepared.</h3><p>Songs will appear here when the Christmas playlist is ready or the show is live.</p></div>';
+    $('#song-count').textContent = '0 songs';
+    $('#playlist-status').className = 'playlist-status is-browse';
+    $('#playlist-status').innerHTML = '<i></i> Playlist coming soon';
+    $('#song-instructions').textContent = 'Check back for this season’s Christmas music.';
+    $('#interaction-summary').hidden = true;
+    updatePlaylistPresentation(0);
+    return;
+  }
   $('#song-count').textContent = `${songs.length} ${songs.length === 1 ? 'song' : 'songs'}`;
   $('#playlist-status').className = `playlist-status ${fresh ? 'is-live' : 'is-browse'}`;
   $('#playlist-status').innerHTML = `<i></i> ${fresh ? 'Show live' : 'Browse playlist'}`;
@@ -944,7 +967,7 @@ function renderSongs() {
   }
 
   if (!songs.length) {
-    grid.innerHTML = `<div class="empty-state"><h3>${state.show.sequences.length ? 'No songs match that search.' : 'The playlist is still being assembled.'}</h3><p>${state.show.sequences.length ? 'Try a title or artist.' : 'Songs will appear automatically after the show controller syncs.'}</p></div>`;
+    grid.innerHTML = `<div class="empty-state"><h3>${show.sequences.length ? 'No songs match that search.' : 'The playlist is still being assembled.'}</h3><p>${show.sequences.length ? 'Try a title or artist.' : 'Songs will appear automatically after the show controller syncs.'}</p></div>`;
     updatePlaylistPresentation(0);
     return;
   }

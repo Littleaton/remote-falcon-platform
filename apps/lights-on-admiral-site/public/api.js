@@ -303,7 +303,6 @@ export function hasPlaybackActivity(show) {
 
 export function isShowRunning(show, { now = Date.now(), lastPlaybackAt = 0, graceMs = 45_000 } = {}) {
   if (!show || !isHeartbeatFresh(show.lastFppHeartbeat, now)) return false;
-  if (show.preferences?.viewerControlEnabled !== true) return false;
   if (hasPlaybackActivity(show)) return true;
   return Number.isFinite(lastPlaybackAt) && lastPlaybackAt > 0 && now - lastPlaybackAt < graceMs;
 }

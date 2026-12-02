@@ -71,7 +71,7 @@ test('hasPlaybackActivity requires a current or upcoming Remote Falcon sequence'
   assert.equal(hasPlaybackActivity({ playingNextFromSchedule: 'Ghostbusters' }), true);
 });
 
-test('isShowRunning follows Remote Falcon state instead of show hours', () => {
+test('isShowRunning follows Remote Falcon playback independently of viewer controls', () => {
   const now = Date.parse('2026-10-09T23:30:00Z');
   const base = {
     lastFppHeartbeat: '2026-10-09T23:29:40Z',
@@ -83,7 +83,7 @@ test('isShowRunning follows Remote Falcon state instead of show hours', () => {
 
   assert.equal(isShowRunning(base, { now }), true);
   assert.equal(isShowRunning({ ...base, playingNow: '' }, { now }), false);
-  assert.equal(isShowRunning({ ...base, preferences: { viewerControlEnabled: false } }, { now }), false);
+  assert.equal(isShowRunning({ ...base, preferences: { viewerControlEnabled: false } }, { now }), true);
   assert.equal(isShowRunning({ ...base, lastFppHeartbeat: '2026-10-09T23:20:00Z' }, { now }), false);
 });
 
@@ -91,7 +91,7 @@ test('isShowRunning keeps short between-song gaps live without masking a stopped
   const now = Date.parse('2026-10-09T23:30:00Z');
   const betweenSongs = {
     lastFppHeartbeat: '2026-10-09T23:29:40Z',
-    preferences: { viewerControlEnabled: true },
+    preferences: { viewerControlEnabled: false },
     playingNow: '',
     playingNext: '',
     playingNextFromSchedule: ''
@@ -164,5 +164,11 @@ test('viewer features only surface controls enabled by Remote Falcon', () => {
   assert.equal(viewerFeatures({ preferences: {
     viewerControlEnabled: true,
     viewerControlMode: null
+  } }).controlsEnabled, false);
+
+  assert.equal(viewerFeatures({ preferences: {
+    viewerControlEnabled: false,
+    viewerPageViewOnly: false,
+    viewerControlMode: 'JUKEBOX'
   } }).controlsEnabled, false);
 });
