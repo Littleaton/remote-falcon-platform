@@ -825,6 +825,8 @@ button, a { -webkit-tap-highlight-color: transparent; }
   position: absolute;
   inset: 0 0 216px;
   content: "";
+  transform: scale(1.3);
+  transform-origin: 50% 20%;
   background: linear-gradient(180deg, rgba(1,6,14,.03), rgba(1,7,12,.12)), var(--visit-live-image) center / cover no-repeat;
 }
 :root[data-season="veterans"] .visit-sky,
