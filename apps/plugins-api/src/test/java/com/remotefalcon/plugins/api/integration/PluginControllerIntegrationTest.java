@@ -21,6 +21,7 @@ import org.junit.jupiter.api.*;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.*;
@@ -157,6 +158,42 @@ class PluginControllerIntegrationTest {
   private Request viewerRequest(Sequence song, int position, String key) {
     return Request.builder().sequence(song).position(position).queueRequesterKey(key)
         .viewerRequested("192.0.2.1").ownerRequested(false).build();
+  }
+
+  @Test
+  void psaShuffle_persistsTwoManagedRoundsThroughPlayback() {
+    Show show = showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow();
+    show.setShufflePsas(true);
+    show.getPreferences().setPsaEnabled(true);
+    show.getPreferences().setManagePsa(true);
+    show.getPreferences().setPsaFrequency(1);
+    List<String> names = List.of("Santa", "Elf", "Reindeer");
+    for (int index = 0; index < names.size(); index++) {
+      String name = names.get(index);
+      show.getSequences().add(Sequence.builder().name(name).index(30 + index).active(true).visibilityCount(0).build());
+      show.getPsaSequences().add(PsaSequence.builder().name(name).order(index).enabled(true).build());
+    }
+    showRepository.update(show);
+
+    List<String> played = new ArrayList<>();
+    for (int pick = 0; pick < 6; pick++) {
+      reportPlaylist("Test Song 1");
+      String psa = given().header("showtoken", TEST_SHOW_TOKEN).get("/nextPlaylistInQueue")
+          .then().statusCode(200).extract().path("nextPlaylist");
+      assertTrue(names.contains(psa));
+      reportPlaylist(psa);
+      played.add(psa);
+    }
+    assertEquals(Set.copyOf(names), Set.copyOf(played.subList(0, 3)));
+    assertEquals(Set.copyOf(names), Set.copyOf(played.subList(3, 6)));
+    assertNotEquals(played.get(2), played.get(3));
+    assertNotEquals(played.subList(0, 3), played.subList(3, 6));
+  }
+
+  private void reportPlaylist(String name) {
+    given().header("showtoken", TEST_SHOW_TOKEN).contentType(ContentType.JSON)
+        .body(UpdateWhatsPlayingRequest.builder().playlist(name).build())
+        .post("/updateWhatsPlaying").then().statusCode(200);
   }
 
   private void assertNextJukeboxItem(String expected) {

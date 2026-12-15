@@ -707,6 +707,25 @@ class GraphQLMutationServiceTest {
         assertThat(show.getPsaSequences()).isEqualTo(psas);
     }
 
+    @Test
+    void updatePsaShuffle_clearsTheRoundOnlyWhenDisabled() {
+        stubAuth();
+        when(mongoTemplate.updateFirst(any(Query.class), any(Update.class), eq(Show.class)))
+                .thenReturn(UpdateResult.acknowledged(1, 1L, null));
+
+        assertThat(service.updatePsaShuffle(true)).isTrue();
+        assertThat(service.updatePsaShuffle(false)).isTrue();
+
+        ArgumentCaptor<Update> updates = ArgumentCaptor.forClass(Update.class);
+        verify(mongoTemplate, times(2)).updateFirst(any(Query.class), updates.capture(), eq(Show.class));
+        Document enabled = updates.getAllValues().get(0).getUpdateObject();
+        assertThat(enabled.get("$set", Document.class).getBoolean("shufflePsas")).isTrue();
+        assertThat(enabled.containsKey("$unset")).isFalse();
+        Document disabled = updates.getAllValues().get(1).getUpdateObject();
+        assertThat(disabled.get("$set", Document.class).getBoolean("shufflePsas")).isFalse();
+        assertThat(disabled.get("$unset", Document.class).containsKey("psaShuffleRound")).isTrue();
+    }
+
     // ---- PSA-v2 PR-5 mutations: updatePsaEnabled / setNextPsaOverride /
     //                            setRequestLeaderSequence / setVoteLeaderSequence
 
@@ -1274,11 +1293,12 @@ class GraphQLMutationServiceTest {
         when(showRepository.findByShowToken(SHOW_TOKEN)).thenReturn(Optional.of(show));
 
         service.deleteSingleRequest(1);
-        assertThat(show.getRequests()).hasSize(1);
-        // Position renumbered to 1.
-        assertThat(show.getRequests().get(0).getPosition()).isEqualTo(1);
-        // PlayingNext == first remaining displayName.
-        assertThat(show.getPlayingNext()).isEqualTo("Beta");
+        ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+        verify(mongoTemplate).updateFirst(any(Query.class), update.capture(), eq(Show.class));
+        Document fields = update.getValue().getUpdateObject().get("$set", Document.class);
+        assertThat(fields.getList("requests", Request.class))
+                .containsExactly(Request.builder().sequence(s2).position(1).build());
+        assertThat(fields.getString("playingNext")).isEqualTo("Beta");
     }
 
     @Test
@@ -1293,8 +1313,12 @@ class GraphQLMutationServiceTest {
         when(showRepository.findByShowToken(SHOW_TOKEN)).thenReturn(Optional.of(show));
 
         service.deleteSingleRequest(1);
-        assertThat(show.getRequests()).isEmpty();
-        assertThat(show.getPlayingNext()).isEmpty();
+        ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+        verify(mongoTemplate).updateFirst(any(Query.class), update.capture(), eq(Show.class));
+        Document fields = update.getValue().getUpdateObject();
+        assertThat(fields.get("$set", Document.class).getList("requests", Request.class)).isEmpty();
+        assertThat(fields.get("$set", Document.class).getString("playingNext")).isEmpty();
+        assertThat(fields.get("$unset", Document.class).containsKey("jukeboxQueuePsaPlayed")).isTrue();
     }
 
     @Test

@@ -6,6 +6,7 @@ import com.mongodb.client.model.Updates;
 import com.remotefalcon.library.enums.ViewerControlMode;
 import com.remotefalcon.library.util.JukeboxQueuePsaPolicy;
 import com.remotefalcon.library.util.NightlyPlayLimitHelper;
+import com.remotefalcon.library.util.PsaRotation;
 import com.remotefalcon.library.models.*;
 import com.remotefalcon.library.quarkus.entity.Show;
 import com.remotefalcon.library.util.PluginQueueHelper;
@@ -748,6 +749,7 @@ public class PluginService {
           .collect(Collectors.toSet());
 
       int requestsBeforePsa = CollectionUtils.size(show.getRequests());
+      PsaShuffleRound previousRound = show.getPsaShuffleRound();
       this.handleManagedPSA(sequencesPlayed, show, psaNamesLowerCase);
 
       // Clear viewer IPs before persisting, but PRESERVE operator-injection
@@ -778,15 +780,15 @@ public class PluginService {
           Updates.set("nextPsaOverride", show.getNextPsaOverride())));
       List<Request> requests = show.getRequests() == null ? List.of() : show.getRequests();
       Bson showFilter = Filters.eq("showToken", show.getShowToken());
-      if (show.getJukeboxQueuePsa() == null) {
+      boolean preserveViewerRequests = show.getJukeboxQueuePsa() != null || Boolean.TRUE.equals(show.getShufflePsas());
+      if (!preserveViewerRequests) {
         updates.add(Updates.set("requests", requests));
       } else if (requests.size() > requestsBeforePsa) {
         // The viewer API can append requests while FPP reports a song change.
         // Append only the newly queued cadence entries, never an old queue snapshot.
         updates.add(Updates.pushEach("requests", requests.subList(requestsBeforePsa, requests.size())));
       }
-      Show.mongoCollection().updateOne(showFilter, Updates.combine(updates));
-      if (show.getJukeboxQueuePsa() != null) {
+      if (this.updateWithPsaRound(show, previousRound, updates) && preserveViewerRequests) {
         Show.mongoCollection().updateOne(
             Filters.and(showFilter, Filters.exists("requests.viewerRequested")),
             Updates.unset("requests.$[viewer].viewerRequested"),
@@ -866,7 +868,15 @@ public class PluginService {
     // Capture the target BEFORE handlePsaOverride consumes/clears it so the
     // burst below can skip it (it's already queued at the front).
     String overrideTarget = show.getNextPsaOverride();
+    boolean waitingPsa = Boolean.TRUE.equals(show.getShufflePsas())
+        && show.getPreferences().getViewerControlMode() == ViewerControlMode.JUKEBOX
+        && CollectionUtils.isNotEmpty(show.getRequests()) && show.getRequests().stream()
+            .anyMatch(request -> request != null && request.getSequence() != null
+                && PluginQueueHelper.isPsaSequence(show, request.getSequence().getName()));
     boolean overrideFired = this.handlePsaOverride(show, psaSequences, psaNamesLowerCase);
+    if (overrideFired && Boolean.TRUE.equals(show.getShufflePsas())) {
+      show.setPsaShuffleRound(PsaRotation.playNext(show.getPsaShuffleRound(), overrideTarget));
+    }
 
     // Step 2/3 are gated on the cadence window AND the managed-PSA toggles.
     // The override above is intentionally NOT gated on these — operator
@@ -878,6 +888,7 @@ public class PluginService {
         || show.getPreferences().getPsaFrequency() == null
         || show.getPreferences().getPsaFrequency() <= 0
         || sequencesPlayed == 0
+        || waitingPsa
         || sequencesPlayed % show.getPreferences().getPsaFrequency() != 0) {
       return;
     }
@@ -977,16 +988,22 @@ public class PluginService {
   private void handlePsaBurst(Show show, List<PsaSequence> psaSequences, Set<String> psaNamesLowerCase, String excludeName) {
     LocalDateTime burstTimestamp = LocalDateTime.now();
 
-    List<PsaSequence> burst = psaSequences.stream()
+    List<PsaSequence> candidates = psaSequences.stream()
         .filter(Objects::nonNull)
         .filter(psa -> !Boolean.FALSE.equals(psa.getEnabled()))
         .filter(psa -> !JukeboxQueuePsaPolicy.selects(show.getJukeboxQueuePsa(), psa.getName()))
         .filter(psa -> StringUtils.isBlank(excludeName) || !StringUtils.equalsIgnoreCase(psa.getName(), excludeName))
         .filter(psa -> this.sequenceExistsInFPP(show, psa.getName()))
-        .sorted(Comparator
-            .comparing((PsaSequence p) -> p.getOrder() != null ? p.getOrder() : Integer.MAX_VALUE)
-            .thenComparing(p -> p.getName() != null ? p.getName() : ""))
         .toList();
+    List<PsaSequence> burst;
+    if (Boolean.TRUE.equals(show.getShufflePsas())) {
+      PsaRotation.Selection selection = PsaRotation.shuffle(
+          PsaRotation.playable(candidates, show.getJukeboxQueuePsa(), show.getSequences()), show.getPsaShuffleRound(), true);
+      show.setPsaShuffleRound(selection.round());
+      burst = selection.psas();
+    } else {
+      burst = candidates.stream().sorted(PsaRotation.MANUAL_ORDER).toList();
+    }
 
     if (burst.isEmpty()) {
       LOG.warnf("PSA-v2 burst for showToken=%s: no enabled PSAs match an FPP sequence; nothing to inject.",
@@ -1011,15 +1028,7 @@ public class PluginService {
    * null-firsts), tie-break by {@code order} ascending then by name.
    */
   private void handlePsaRoundRobin(Show show, List<PsaSequence> psaSequences, Set<String> psaNamesLowerCase) {
-    Optional<PsaSequence> nextPsaSequence = psaSequences.stream()
-        .filter(Objects::nonNull)
-        .filter(psa -> !Boolean.FALSE.equals(psa.getEnabled()))
-        .filter(psa -> !JukeboxQueuePsaPolicy.selects(show.getJukeboxQueuePsa(), psa.getName()))
-        .filter(psa -> this.sequenceExistsInFPP(show, psa.getName()))
-        .min(Comparator
-            .comparing(PsaSequence::getLastPlayed, Comparator.nullsFirst(Comparator.naturalOrder()))
-            .thenComparing((PsaSequence p) -> p.getOrder() != null ? p.getOrder() : Integer.MAX_VALUE)
-            .thenComparing(p -> p.getName() != null ? p.getName() : ""));
+    Optional<PsaSequence> nextPsaSequence = this.nextCadencePsa(show, psaSequences, true);
 
     if (nextPsaSequence.isEmpty()) {
       LOG.warnf("PSA-v2 round-robin for showToken=%s: no enabled PSAs match an FPP sequence; nothing to inject.",
@@ -1038,6 +1047,32 @@ public class PluginService {
 
     nextPsaSequence.get().setLastPlayed(LocalDateTime.now());
     this.injectPsa(show, sequenceToAdd.get(), psaNamesLowerCase);
+  }
+
+  private Optional<PsaSequence> nextCadencePsa(Show show, List<PsaSequence> psas, boolean requireSyncedSequence) {
+    if (Boolean.TRUE.equals(show.getShufflePsas())) {
+      PsaRotation.Selection selection = PsaRotation.shuffle(
+          PsaRotation.playable(psas, show.getJukeboxQueuePsa(), show.getSequences()), show.getPsaShuffleRound(), false);
+      show.setPsaShuffleRound(selection.round());
+      return selection.psas().stream().findFirst();
+    }
+    List<PsaSequence> candidates = psas.stream().filter(Objects::nonNull)
+        .filter(psa -> !Boolean.FALSE.equals(psa.getEnabled()))
+        .filter(psa -> !JukeboxQueuePsaPolicy.selects(show.getJukeboxQueuePsa(), psa.getName()))
+        .filter(psa -> !requireSyncedSequence || this.sequenceExistsInFPP(show, psa.getName()))
+        .toList();
+    return PsaRotation.nextInManualOrder(candidates, show.getShufflePsas());
+  }
+
+  private boolean updateWithPsaRound(Show show, PsaShuffleRound previousRound, List<Bson> updates) {
+    Bson showFilter = Filters.eq("showToken", show.getShowToken());
+    if (Objects.equals(previousRound, show.getPsaShuffleRound())) {
+      Show.mongoCollection().updateOne(showFilter, Updates.combine(updates));
+      return true;
+    }
+    updates.add(Updates.set("psaShuffleRound", show.getPsaShuffleRound()));
+    return Show.mongoCollection().updateOne(Filters.and(showFilter, PsaRotation.unchangedRound(previousRound)),
+        Updates.combine(updates)).getMatchedCount() == 1;
   }
 
   /**
@@ -1279,6 +1314,7 @@ public class PluginService {
   }
 
   private HighestVotedPlaylistResponse processWinningVote(Vote winningVote, Show show, List<Stat.VotingWin> newWins) {
+    PsaShuffleRound previousRound = show.getPsaShuffleRound();
     Sequence winningSequence = winningVote.getSequence();
     show.getVotes().remove(winningVote);
 
@@ -1331,29 +1367,15 @@ public class PluginService {
           boolean isPSAPlayingNow = show.getPsaSequences().stream()
               .anyMatch(psaSequence -> StringUtils.equalsIgnoreCase(show.getPlayingNow(), psaSequence.getName()));
           if (voteWinsToday % show.getPreferences().getPsaFrequency() == 0 && !isPSAPlayingNow) {
-            // Honor the Q1 enabled toggle (review item 7) and treat a
-            // never-played PSA (null lastPlayed) as highest priority via
-            // nullsFirst rather than excluding it (review item 12) — a
-            // freshly-added PSA was previously never selectable in unmanaged
-            // voting. Mirrors handlePsaRoundRobin's comparator.
-            Optional<PsaSequence> nextPsaSequence = show.getPsaSequences().stream()
-                .filter(Objects::nonNull)
-                .filter(psaSequence -> !Boolean.FALSE.equals(psaSequence.getEnabled()))
-                .filter(psa -> !JukeboxQueuePsaPolicy.selects(show.getJukeboxQueuePsa(), psa.getName()))
-                .min(Comparator
-                    .comparing(PsaSequence::getLastPlayed, Comparator.nullsFirst(Comparator.naturalOrder()))
-                    .thenComparing(psaSequence -> psaSequence.getOrder() != null ? psaSequence.getOrder() : Integer.MAX_VALUE)
-                    .thenComparing(psaSequence -> psaSequence.getName() != null ? psaSequence.getName() : ""));
+            boolean isPsaInVotes = show.getVotes().stream().anyMatch(vote -> vote.getSequence() != null
+                && PluginQueueHelper.isPsaSequence(show, vote.getSequence().getName()));
+            Optional<PsaSequence> nextPsaSequence = isPsaInVotes && Boolean.TRUE.equals(show.getShufflePsas())
+                ? Optional.empty() : this.nextCadencePsa(show, show.getPsaSequences(), false);
             if (nextPsaSequence.isPresent()) {
               Optional<Sequence> sequenceToAdd = show.getSequences().stream()
                   .filter(sequence -> StringUtils.equalsIgnoreCase(sequence.getName(), nextPsaSequence.get().getName()))
                   .findFirst();
-              show.getPsaSequences().get(show.getPsaSequences().indexOf(nextPsaSequence.get())).setLastPlayed(LocalDateTime.now());
-              //Final Sanity check
-              List<String> psaSequences = show.getPsaSequences().stream().map(PsaSequence::getName).toList();
-              boolean isPsaInVotes = show.getVotes().stream().anyMatch(vote -> (vote.getSequence() != null
-                  && vote.getSequence().getName() != null
-                  && psaSequences.contains(vote.getSequence().getName())));
+              nextPsaSequence.get().setLastPlayed(LocalDateTime.now());
               if (!isPsaInVotes) {
                 sequenceToAdd.ifPresent(sequence -> show.getVotes().add(Vote.builder()
                     .sequence(sequence)
@@ -1397,21 +1419,9 @@ public class PluginService {
               .votes(LEADER_PROMOTED_WINNER_VOTES)
               .build());
 
-          // Atomic update for all changes
-          Show.mongoCollection().updateOne(
-              Filters.eq("showToken", show.getShowToken()),
-              Updates.combine(
-                  Updates.set("votes", show.getVotes()),
-                  // $push only this cycle's new wins. The old whole-array $set raced the
-                  // nightly retention sweep (#154): a sweep landing between this method's read
-                  // and write got its prune undone by the stale in-memory copy. Wins are
-                  // append-only here, so pushing the delta can't resurrect pruned entries. An
-                  // empty $each is a Mongo no-op (PSA/override winners add no win).
-                  Updates.pushEach("stats.votingWin", newWins),
-                  Updates.set("sequences", show.getSequences()),
-                  Updates.set("psaSequences", show.getPsaSequences())
-              )
-          );
+          if (!this.saveWinningVote(show, newWins, previousRound)) {
+            return null;
+          }
 
           // Return the leader as this cycle's winner. The actual winner is
           // queued above and will be returned by the next call.
@@ -1421,21 +1431,9 @@ public class PluginService {
               .build();
         }
 
-        // Atomic update for all changes
-        Show.mongoCollection().updateOne(
-            Filters.eq("showToken", show.getShowToken()),
-            Updates.combine(
-                Updates.set("votes", show.getVotes()),
-                // $push only this cycle's new wins. The old whole-array $set raced the
-                // nightly retention sweep (#154): a sweep landing between this method's read
-                // and write got its prune undone by the stale in-memory copy. Wins are
-                // append-only here, so pushing the delta can't resurrect pruned entries. An
-                // empty $each is a Mongo no-op (PSA/override winners add no win).
-                Updates.pushEach("stats.votingWin", newWins),
-                Updates.set("sequences", show.getSequences()),
-                Updates.set("psaSequences", show.getPsaSequences())
-            )
-        );
+        if (!this.saveWinningVote(show, newWins, previousRound)) {
+          return null;
+        }
 
         //Return winning sequence
         return HighestVotedPlaylistResponse.builder()
@@ -1445,6 +1443,13 @@ public class PluginService {
       }
     }
     return null;
+  }
+
+  private boolean saveWinningVote(Show show, List<Stat.VotingWin> newWins, PsaShuffleRound previousRound) {
+    // Push only this cycle's wins so a concurrent retention sweep stays effective.
+    return this.updateWithPsaRound(show, previousRound, new ArrayList<>(List.of(
+        Updates.set("votes", show.getVotes()), Updates.pushEach("stats.votingWin", newWins),
+        Updates.set("sequences", show.getSequences()), Updates.set("psaSequences", show.getPsaSequences()))));
   }
 
   /**

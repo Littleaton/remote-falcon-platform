@@ -35,6 +35,7 @@ type Show {
     requestLeaderSequence: String
     voteLeaderSequence: String
     nextPsaOverride: String
+    shufflePsas: Boolean
     jukeboxQueuePsa: JukeboxQueuePsa
 
     showNotifications: [ShowNotification]

@@ -604,6 +604,15 @@ public class GraphQLMutationService {
         return true;
     }
 
+    public Boolean updatePsaShuffle(boolean enabled) {
+        Query query = Query.query(Criteria.where("showToken").is(authUtil.getTokenDTO().getShowToken()));
+        Update update = new Update().set("shufflePsas", enabled);
+        if (!enabled) {
+            update.unset("psaShuffleRound");
+        }
+        return this.mongoTemplate.updateFirst(query, update, Show.class).getMatchedCount() == 1;
+    }
+
     public Boolean updatePsaSequences(List<PsaSequence> psaSequences) {
         Optional<Show> show = this.showRepository.findByShowToken(authUtil.getTokenDTO().getShowToken());
         if(show.isPresent()) {

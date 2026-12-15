@@ -147,6 +147,36 @@ class AddSequenceToQueueIntegrationTest {
   }
 
   @Test
+  void psaShuffle_advancesUnmanagedRotationOnlyWhenAClipIsQueued() {
+    Show show = showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow();
+    show.setShufflePsas(true);
+    show.getPreferences().setPsaEnabled(true);
+    show.getPreferences().setPsaFrequency(1);
+    for (String name : List.of("Santa", "Elf")) {
+      show.getSequences().add(Sequence.builder().name(name).active(true).build());
+      show.getPsaSequences().add(PsaSequence.builder().name(name).enabled(true).build());
+    }
+    showRepository.update(show);
+
+    addRequestFrom("Jingle Bells", "192.0.2.1");
+    Show queued = showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow();
+    String first = queued.getRequests().getLast().getSequence().getName();
+    assertTrue(List.of("Santa", "Elf").contains(first));
+    assertEquals(1, queued.getPsaShuffleRound().getNextIndex());
+
+    addRequestFrom("Silent Night", "192.0.2.2");
+    Show waiting = showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow();
+    assertEquals(queued.getPsaShuffleRound(), waiting.getPsaShuffleRound());
+    waiting.getRequests().clear();
+    showRepository.update(waiting);
+
+    addRequestFrom("Jingle Bells", "192.0.2.3");
+    Show next = showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow();
+    assertEquals(first.equals("Santa") ? "Elf" : "Santa", next.getRequests().getLast().getSequence().getName());
+    assertEquals(2, next.getPsaShuffleRound().getNextIndex());
+  }
+
+  @Test
   @Order(2)
   @DisplayName("E2E: Fail to add sequence when queue is full")
   void testAddSequenceToQueue_QueueFull() {

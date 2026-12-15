@@ -1,11 +1,14 @@
 package com.remotefalcon.repository;
 
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.UpdateOptions;
 import com.mongodb.client.model.PushOptions;
 import com.mongodb.client.model.Updates;
+import com.remotefalcon.library.models.PsaShuffleRound;
 import com.remotefalcon.library.models.Request;
 import com.remotefalcon.library.models.Stat;
 import com.remotefalcon.library.models.ViewerSession;
+import com.remotefalcon.library.util.PsaRotation;
 import com.remotefalcon.library.quarkus.entity.Show;
 import com.remotefalcon.library.util.IpMatcher;
 import io.quarkus.mongodb.panache.PanacheMongoRepository;
@@ -75,6 +78,7 @@ public class ShowRepository implements PanacheMongoRepository<Show> {
                 "stats.jukebox",           // Jukebox stats not needed
                 "showToken",               // Sensitive authentication token
                 "jukeboxQueueRequesterSecret",
+                "psaShuffleRound",
                 "email",                   // Sensitive PII
                 "password",                // Sensitive
                 "lastLoginIp",             // Sensitive field
@@ -432,6 +436,19 @@ public class ShowRepository implements PanacheMongoRepository<Show> {
         Filters.eq("showSubdomain", showSubdomain),
         Updates.set("psaSequences", psaSequences)
     );
+  }
+
+  public void enqueueShuffledPsa(String showSubdomain, String psaName, Request request,
+                                PsaShuffleRound previous, PsaShuffleRound next, LocalDateTime queuedAt) {
+    mongoCollection().updateOne(Filters.and(
+            Filters.eq("showSubdomain", showSubdomain),
+            Filters.eq("preferences.psaEnabled", true),
+            Filters.ne("preferences.managePsa", true),
+            Filters.ne("requests.viewerRequested", "PSA"),
+            Filters.elemMatch("psaSequences", Filters.and(Filters.eq("name", psaName), Filters.ne("enabled", false))),
+            PsaRotation.unchangedRound(previous)),
+        Updates.combine(Updates.set("psaShuffleRound", next), Updates.set("psaSequences.$[psa].lastPlayed", queuedAt),
+            Updates.push("requests", request)), new UpdateOptions().arrayFilters(java.util.List.of(Filters.eq("psa.name", psaName))));
   }
 
   public long appendPageStatIfNotOwner(String showSubdomain, String clientIp, Stat.Page stat) {

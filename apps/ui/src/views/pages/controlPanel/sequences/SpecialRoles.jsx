@@ -9,6 +9,7 @@ import {
   Button,
   Chip,
   Divider,
+  FormControlLabel,
   IconButton,
   LinearProgress,
   MenuItem,
@@ -46,6 +47,7 @@ import {
   SET_VOTE_LEADER_SEQUENCE,
   UPDATE_JUKEBOX_QUEUE_PSA,
   UPDATE_PSA_ENABLED,
+  UPDATE_PSA_SHUFFLE,
   UPDATE_PSA_SEQUENCES
 } from '../../../../utils/graphql/controlPanel/mutations';
 import { GET_SHOW } from '../../../../utils/graphql/controlPanel/queries';
@@ -77,6 +79,7 @@ const SpecialRoles = () => {
 
   const [updatePsaSequencesMutation] = useMutation(UPDATE_PSA_SEQUENCES);
   const [updatePsaEnabledMutation] = useMutation(UPDATE_PSA_ENABLED);
+  const [updatePsaShuffle] = useMutation(UPDATE_PSA_SHUFFLE);
   const [setNextPsaOverrideMutation] = useMutation(SET_NEXT_PSA_OVERRIDE);
   const [setRequestLeaderSequenceMutation] = useMutation(SET_REQUEST_LEADER_SEQUENCE);
   const [setVoteLeaderSequenceMutation] = useMutation(SET_VOTE_LEADER_SEQUENCE);
@@ -99,6 +102,7 @@ const SpecialRoles = () => {
   const requestLeader = show?.requestLeaderSequence || '';
   const voteLeader = show?.voteLeaderSequence || '';
   const nextOverride = show?.nextPsaOverride || '';
+  const shufflePsas = show?.shufflePsas === true;
   const savedQueuePsa = show?.jukeboxQueuePsa?.sequenceName ?? '';
   const savedQueueThreshold = show?.jukeboxQueuePsa?.threshold ?? 3;
   const [queuePsa, setQueuePsa] = useState(savedQueuePsa);
@@ -112,6 +116,22 @@ const SpecialRoles = () => {
     setQueuePsa(savedQueuePsa);
     setQueueThreshold(savedQueueThreshold);
   }, [savedQueuePsa, savedQueueThreshold]);
+
+  const handleShuffleChange = async (_event, enabled) => {
+    setBusy(true);
+    try {
+      const { data } = await updatePsaShuffle({
+        context: { headers: { Route: 'Control-Panel' } },
+        variables: { enabled }
+      });
+      if (!data?.updatePsaShuffle) throw new Error('Save failed');
+      dispatch(setShow({ ...showRef.current, shufflePsas: enabled }));
+    } catch {
+      showAlert(dispatch, { message: 'Could not save PSA shuffle', alert: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const saveQueuePsa = async () => {
     setBusy(true);
@@ -335,6 +355,10 @@ const SpecialRoles = () => {
                 />
               )}
             </Stack>
+            <FormControlLabel
+              control={<Switch checked={shufflePsas} onChange={handleShuffleChange} disabled={busy} />}
+              label="Shuffle PSA order"
+            />
           </Stack>
         }
         contentSX={{ p: 0 }}
@@ -396,7 +420,7 @@ const SpecialRoles = () => {
                 </TableRow>
               </TableHead>
               <DragDropContext onDragEnd={reorderPsas}>
-                <Droppable droppableId="psa-sequences" isDropDisabled={busy}>
+                <Droppable droppableId="psa-sequences" isDropDisabled={busy || shufflePsas}>
                   {(provided) => (
                     <TableBody {...provided.droppableProps} ref={provided.innerRef}>
                       {psaSequences.map((psa, index) => {
@@ -406,7 +430,7 @@ const SpecialRoles = () => {
                             key={psa.name}
                             draggableId={psa.name}
                             index={index}
-                            isDragDisabled={busy}
+                            isDragDisabled={busy || shufflePsas}
                           >
                             {(dragProvided) => (
                               <TableRow
@@ -415,15 +439,15 @@ const SpecialRoles = () => {
                                 hover
                               >
                                 <TableCell sx={{ width: 28, p: 0, color: 'text.disabled' }}>
-                                  <Tooltip title={busy ? 'Saving…' : 'Drag to reorder'}>
+                                  <Tooltip title={shufflePsas ? 'Shuffle is on' : 'Drag to reorder'}>
                                     <Box
-                                      {...(!busy ? dragProvided.dragHandleProps : {})}
+                                      {...(!busy && !shufflePsas ? dragProvided.dragHandleProps : {})}
                                       sx={{
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
                                         height: '100%',
-                                        cursor: busy ? 'default' : 'grab',
+                                        cursor: busy || shufflePsas ? 'default' : 'grab',
                                         opacity: busy ? 0.3 : 1
                                       }}
                                     >
@@ -508,8 +532,9 @@ const SpecialRoles = () => {
         <Divider />
         <Box sx={{ px: 3, py: 2 }}>
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-            Drag rows to reorder — this sets the order PSAs rotate through during your show. PSAs are
-            not shown on the viewer page.
+            {shufflePsas
+              ? 'Each eligible PSA plays once per round. With two or more, the next round starts with a different PSA.'
+              : 'Drag rows to set the order PSAs rotate through during your show.'}
           </Typography>
           <Typography variant="caption" color="text.secondary">
             Frequency and burst settings live on{' '}

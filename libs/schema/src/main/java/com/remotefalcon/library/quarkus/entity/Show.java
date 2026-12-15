@@ -81,6 +81,10 @@ public class Show extends PanacheMongoEntity {
     // boundary (out-of-band from cadence) and then clears. Null = no override.
     private String nextPsaOverride;
     @Ignore
+    private Boolean shufflePsas;
+    @Ignore
+    private PsaShuffleRound psaShuffleRound;
+    @Ignore
     private JukeboxQueuePsa jukeboxQueuePsa;
     @Ignore
     private Boolean jukeboxQueuePsaPlayed;

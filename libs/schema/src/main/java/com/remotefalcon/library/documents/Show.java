@@ -88,6 +88,8 @@ public class Show {
     // PSA-v2 Q7 — operator-picked next PSA, fires once at the next sequence
     // boundary (out-of-band from cadence) and then clears. Null = no override.
     private String nextPsaOverride;
+    private Boolean shufflePsas;
+    private PsaShuffleRound psaShuffleRound;
     private JukeboxQueuePsa jukeboxQueuePsa;
     private Boolean jukeboxQueuePsaPlayed;
     @JsonIgnore

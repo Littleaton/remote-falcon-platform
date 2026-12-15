@@ -179,6 +179,12 @@ export const UPDATE_PSA_ENABLED = gql`
   }
 `;
 
+export const UPDATE_PSA_SHUFFLE = gql`
+  mutation UpdatePsaShuffle($enabled: Boolean!) {
+    updatePsaShuffle(enabled: $enabled)
+  }
+`;
+
 export const UPDATE_JUKEBOX_QUEUE_PSA = gql`
   mutation updateJukeboxQueuePsa($sequenceName: String, $threshold: Int!) {
     updateJukeboxQueuePsa(sequenceName: $sequenceName, threshold: $threshold)
