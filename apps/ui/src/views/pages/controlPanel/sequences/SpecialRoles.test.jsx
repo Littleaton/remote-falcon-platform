@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { ApolloLink, Observable, execute } from '@apollo/client';
 import { MockedProvider } from '@apollo/client/testing';
+import { MultiAPILink } from '@habx/apollo-multi-endpoint-link';
 import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
@@ -79,6 +81,23 @@ describe('SpecialRoles tab', () => {
     expect(screen.getByText('Leaders')).toBeInTheDocument();
     expect(screen.getByText(/Request leader sequence/i)).toBeInTheDocument();
     expect(screen.getByText(/Vote leader sequence/i)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['shuffle', UPDATE_PSA_SHUFFLE, { enabled: true }],
+    ['Jukebox queue PSA', UPDATE_JUKEBOX_QUEUE_PSA, { sequenceName: 'Donation PSA', threshold: 3 }]
+  ])('routes the %s save to the control-panel API', (_name, mutation, variables) => {
+    const send = vi.fn(() => new Observable((observer) => observer.complete()));
+    const controlPanel = 'https://control-panel.test/remote-falcon-control-panel';
+    const link = new MultiAPILink({
+      endpoints: { controlPanel },
+      createHttpLink: () => new ApolloLink(send)
+    });
+
+    execute(link, { query: mutation, variables }).subscribe({});
+
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0][0].getContext().uri).toBe(`${controlPanel}/graphql`);
   });
 
   it('saves Shuffle PSA order as an opt-in setting', async () => {

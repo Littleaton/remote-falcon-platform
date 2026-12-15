@@ -180,13 +180,13 @@ export const UPDATE_PSA_ENABLED = gql`
 `;
 
 export const UPDATE_PSA_SHUFFLE = gql`
-  mutation UpdatePsaShuffle($enabled: Boolean!) {
+  mutation UpdatePsaShuffle($enabled: Boolean!) @api(name: controlPanel) {
     updatePsaShuffle(enabled: $enabled)
   }
 `;
 
 export const UPDATE_JUKEBOX_QUEUE_PSA = gql`
-  mutation updateJukeboxQueuePsa($sequenceName: String, $threshold: Int!) {
+  mutation updateJukeboxQueuePsa($sequenceName: String, $threshold: Int!) @api(name: controlPanel) {
     updateJukeboxQueuePsa(sequenceName: $sequenceName, threshold: $threshold)
   }
 `;
