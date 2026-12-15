@@ -109,6 +109,67 @@ class PluginControllerIntegrationTest {
   }
 
   @Test
+  void jukeboxQueuePsa_countsDistinctWaitingRequestersAndRearmsAfterDequeue() {
+    Show show = showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow();
+    Sequence song = show.getSequences().getFirst();
+    Sequence busyCar = Sequence.builder().name("Busy Car").index(30).active(true).visibilityCount(0).build();
+    show.getSequences().add(busyCar);
+    show.getPsaSequences().add(PsaSequence.builder().name(busyCar.getName()).enabled(true).build());
+    show.setJukeboxQueuePsa(new JukeboxQueuePsa(busyCar.getName(), null));
+    show.getPreferences().setPsaEnabled(true);
+    show.setPlayingNow(song.getName());
+    show.getRequests().addAll(List.of(
+        viewerRequest(song, 1, "a"),
+        viewerRequest(song, 2, "a"),
+        viewerRequest(song, 3, "b")));
+    showRepository.update(show);
+
+    assertNextJukeboxItem(song.getName());
+    show = showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow();
+    show.getRequests().addAll(List.of(viewerRequest(song, 4, "c"), viewerRequest(song, 5, "d")));
+    showRepository.update(show);
+    given()
+        .header("showtoken", TEST_SHOW_TOKEN)
+        .contentType(ContentType.JSON)
+        .body(UpdateWhatsPlayingRequest.builder().playlist(song.getName()).build())
+        .when()
+        .post("/updateWhatsPlaying")
+        .then()
+        .statusCode(200);
+
+    assertNextJukeboxItem(busyCar.getName());
+    show = showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow();
+    assertEquals(List.of(2, 3, 4, 5), show.getRequests().stream().map(Request::getPosition).toList());
+    assertTrue(show.getRequests().stream().allMatch(request -> request.getViewerRequested() == null));
+    assertTrue(show.getJukeboxQueuePsaPlayed());
+
+    assertNextJukeboxItem(song.getName());
+    assertTrue(showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow().getJukeboxQueuePsaPlayed());
+    assertNextJukeboxItem(song.getName());
+    show = showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow();
+    assertFalse(show.getJukeboxQueuePsaPlayed());
+
+    show.getRequests().add(viewerRequest(song, 6, "e"));
+    showRepository.update(show);
+    assertNextJukeboxItem(busyCar.getName());
+  }
+
+  private Request viewerRequest(Sequence song, int position, String key) {
+    return Request.builder().sequence(song).position(position).queueRequesterKey(key)
+        .viewerRequested("192.0.2.1").ownerRequested(false).build();
+  }
+
+  private void assertNextJukeboxItem(String expected) {
+    given()
+        .header("showtoken", TEST_SHOW_TOKEN)
+        .when()
+        .get("/nextPlaylistInQueue")
+        .then()
+        .statusCode(200)
+        .body("nextPlaylist", equalTo(expected));
+  }
+
+  @Test
   @Order(3)
   @DisplayName("E2E: updatePlaylistQueue - Returns queue status")
   void testUpdatePlaylistQueue() {

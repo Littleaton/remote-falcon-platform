@@ -44,6 +44,7 @@ import {
   SET_NEXT_PSA_OVERRIDE,
   SET_REQUEST_LEADER_SEQUENCE,
   SET_VOTE_LEADER_SEQUENCE,
+  UPDATE_JUKEBOX_QUEUE_PSA,
   UPDATE_PSA_ENABLED,
   UPDATE_PSA_SEQUENCES
 } from '../../../../utils/graphql/controlPanel/mutations';
@@ -79,6 +80,7 @@ const SpecialRoles = () => {
   const [setNextPsaOverrideMutation] = useMutation(SET_NEXT_PSA_OVERRIDE);
   const [setRequestLeaderSequenceMutation] = useMutation(SET_REQUEST_LEADER_SEQUENCE);
   const [setVoteLeaderSequenceMutation] = useMutation(SET_VOTE_LEADER_SEQUENCE);
+  const [updateJukeboxQueuePsa] = useMutation(UPDATE_JUKEBOX_QUEUE_PSA);
 
   // Refetch the show so the Q7 "Next override" pill clears soon after FPP
   // consumes the override server-side. The plugin path's atomic update in
@@ -97,6 +99,39 @@ const SpecialRoles = () => {
   const requestLeader = show?.requestLeaderSequence || '';
   const voteLeader = show?.voteLeaderSequence || '';
   const nextOverride = show?.nextPsaOverride || '';
+  const savedQueuePsa = show?.jukeboxQueuePsa?.sequenceName ?? '';
+  const savedQueueThreshold = show?.jukeboxQueuePsa?.threshold ?? 3;
+  const [queuePsa, setQueuePsa] = useState(savedQueuePsa);
+  const [queueThreshold, setQueueThreshold] = useState(savedQueueThreshold);
+  const queuePsaOptions = psaSequences.filter((psa) => sequences.some((sequence) => sequence.active && sequence.name === psa.name));
+  const queueThresholdNumber = Number(queueThreshold);
+  const validQueueThreshold = Number.isInteger(queueThresholdNumber) && queueThresholdNumber >= 1 && queueThresholdNumber <= 2147483647;
+  const queueSettingsChanged = queuePsa !== savedQueuePsa || queueThresholdNumber !== savedQueueThreshold;
+
+  useEffect(() => {
+    setQueuePsa(savedQueuePsa);
+    setQueueThreshold(savedQueueThreshold);
+  }, [savedQueuePsa, savedQueueThreshold]);
+
+  const saveQueuePsa = async () => {
+    setBusy(true);
+    try {
+      const sequenceName = queuePsa || null;
+      const threshold = sequenceName ? queueThresholdNumber : 3;
+      const { data } = await updateJukeboxQueuePsa({
+        context: { headers: { Route: 'Control-Panel' } },
+        variables: { sequenceName, threshold }
+      });
+      if (!data?.updateJukeboxQueuePsa) throw new Error('Save failed');
+      dispatch(setShow({ ...showRef.current, jukeboxQueuePsa: sequenceName ? { sequenceName, threshold } : null }));
+      setQueueThreshold(threshold);
+      showAlert(dispatch, { message: 'Jukebox queue PSA saved' });
+    } catch {
+      showAlert(dispatch, { message: 'Could not save the Jukebox queue PSA', alert: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // Poll for the override clearing while one is pending. FPP consumes the
   // override at its next sequence boundary; without polling, the operator
@@ -486,6 +521,54 @@ const SpecialRoles = () => {
               Show Settings <IconChevronRight size={12} style={{ verticalAlign: 'middle' }} /> Safeguards
             </Box>
             .
+          </Typography>
+        </Box>
+        <Divider />
+        <Box sx={{ px: 3, py: 2 }}>
+          <Typography variant="h4" gutterBottom>Jukebox queue PSA</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            Play the selected PSA once when enough distinct requesters have songs waiting. The PSA becomes eligible again when the count falls below the threshold.
+          </Typography>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }}>
+            <TextField
+              select
+              fullWidth
+              size="small"
+              label="Queue announcement"
+              value={queuePsa}
+              onChange={(event) => setQueuePsa(event.target.value)}
+              disabled={busy}
+            >
+              <MenuItem value="">Off</MenuItem>
+              {queuePsa && !queuePsaOptions.some((psa) => psa.name === queuePsa) && (
+                <MenuItem value={queuePsa} disabled>{queuePsa} (unavailable)</MenuItem>
+              )}
+              {queuePsaOptions.map((psa) => <MenuItem key={psa.name} value={psa.name}>{psa.name}</MenuItem>)}
+            </TextField>
+            <TextField
+              type="number"
+              size="small"
+              label="Distinct requesters"
+              value={queueThreshold}
+              onChange={(event) => setQueueThreshold(event.target.value)}
+              inputProps={{ min: 1, step: 1 }}
+              error={Boolean(queuePsa) && !validQueueThreshold}
+              disabled={busy || !queuePsa}
+              sx={{ minWidth: 170 }}
+            />
+            <Button
+              variant="outlined"
+              onClick={saveQueuePsa}
+              disabled={busy || !queueSettingsChanged || Boolean(queuePsa && (
+                !validQueueThreshold || !queuePsaOptions.some((psa) => psa.name === queuePsa)
+              ))}
+              sx={{ whiteSpace: 'nowrap' }}
+            >
+              Save queue PSA
+            </Button>
+          </Stack>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+            Turn on Play PSA and enable the selected announcement to use this trigger. The regular PSA rotation skips it.
           </Typography>
         </Box>
       </MainCard>

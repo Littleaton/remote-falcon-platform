@@ -57,6 +57,7 @@ public class ShowRepository implements PanacheMongoRepository<Show> {
                 "passwordResetExpiry",
                 "mfa",
                 "apiAccess",
+                "jukeboxQueueRequesterSecret",
                 "userProfile",
                 "serviceToken"
             )

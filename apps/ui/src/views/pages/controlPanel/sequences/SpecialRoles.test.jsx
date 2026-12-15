@@ -13,6 +13,7 @@ import {
   SET_NEXT_PSA_OVERRIDE,
   SET_REQUEST_LEADER_SEQUENCE,
   SET_VOTE_LEADER_SEQUENCE,
+  UPDATE_JUKEBOX_QUEUE_PSA,
   UPDATE_PSA_ENABLED
 } from '../../../../utils/graphql/controlPanel/mutations';
 
@@ -77,6 +78,31 @@ describe('SpecialRoles tab', () => {
     expect(screen.getByText('Leaders')).toBeInTheDocument();
     expect(screen.getByText(/Request leader sequence/i)).toBeInTheDocument();
     expect(screen.getByText(/Vote leader sequence/i)).toBeInTheDocument();
+  });
+
+  it('defaults the queue trigger to three and saves a changed threshold', async () => {
+    const user = userEvent.setup();
+    const response = vi.fn(() => ({ data: { updateJukeboxQueuePsa: true } }));
+    renderTab({
+      showOverrides: { sequences: [{ name: 'Donation PSA', active: true }] },
+      mocks: [{
+        request: {
+          query: UPDATE_JUKEBOX_QUEUE_PSA,
+          variables: { sequenceName: 'Donation PSA', threshold: 4 }
+        },
+        result: response
+      }]
+    });
+
+    const threshold = screen.getByRole('spinbutton', { name: 'Distinct requesters' });
+    expect(threshold).toHaveValue(3);
+    await user.click(screen.getByRole('combobox', { name: 'Queue announcement' }));
+    await user.click(screen.getByRole('option', { name: 'Donation PSA' }));
+    await user.clear(threshold);
+    await user.type(threshold, '4');
+    await user.click(screen.getByRole('button', { name: 'Save queue PSA' }));
+    await waitFor(() => expect(response).toHaveBeenCalledOnce());
+    expect(store.getState().show.show.jukeboxQueuePsa).toEqual({ sequenceName: 'Donation PSA', threshold: 4 });
   });
 
   it('shows the "Next override" chip when Show.nextPsaOverride is set', () => {

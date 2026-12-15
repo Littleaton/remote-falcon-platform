@@ -1,8 +1,10 @@
 package com.remotefalcon.plugins.api.service;
 
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.UpdateOptions;
 import com.mongodb.client.model.Updates;
 import com.remotefalcon.library.enums.ViewerControlMode;
+import com.remotefalcon.library.util.JukeboxQueuePsaPolicy;
 import com.remotefalcon.library.util.NightlyPlayLimitHelper;
 import com.remotefalcon.library.models.*;
 import com.remotefalcon.library.quarkus.entity.Show;
@@ -23,6 +25,7 @@ import org.jboss.logging.Logger;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.*;
+import org.bson.Document;
 import org.bson.conversions.Bson;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
@@ -88,22 +91,106 @@ public class PluginService {
     // items (PSA/leader/override/owner) keep their slot; the rule yields to the
     // head when every queued item shares the blocked category.
     Request nextRequest = this.selectNextRequest(show, orderedRequests);
+    Optional<Sequence> queuePsa = this.claimJukeboxQueuePsa(show, nextRequest);
+    if (queuePsa.isPresent()) {
+      Sequence psa = queuePsa.get();
+      return NextPlaylistResponse.builder().nextPlaylist(psa.getName()).playlistIndex(psa.getIndex()).build();
+    }
     this.updateVisibilityCounts(show, nextRequest);
 
     // Atomic removal of the request by position and update visibility counts
-    Show.mongoCollection().updateOne(
-        Filters.eq("showToken", show.getShowToken()),
-        Updates.combine(
-            Updates.pull("requests", Filters.eq("position", nextRequest.getPosition())),
-            Updates.set("sequences", show.getSequences()),
-            Updates.set("sequenceGroups", show.getSequenceGroups())
-        )
-    );
+    if (!this.removePlayedJukeboxRequest(show, nextRequest)) {
+      return defaultResponse;
+    }
 
     return NextPlaylistResponse.builder()
         .nextPlaylist(nextRequest.getSequence().getName())
         .playlistIndex(nextRequest.getSequence().getIndex())
         .build();
+  }
+
+  private Optional<Sequence> claimJukeboxQueuePsa(Show show, Request nextRequest) {
+    JukeboxQueuePsa setting = show.getJukeboxQueuePsa();
+    Preference preferences = show.getPreferences();
+    String marker = nextRequest.getViewerRequested();
+    if (setting == null || Boolean.TRUE.equals(show.getJukeboxQueuePsaPlayed())
+        || preferences == null || !Boolean.TRUE.equals(preferences.getPsaEnabled())
+        || preferences.getViewerControlMode() != ViewerControlMode.JUKEBOX
+        || Boolean.TRUE.equals(nextRequest.getOwnerRequested())
+        || "OVERRIDE".equals(marker) || "PSA".equals(marker)
+        || CollectionUtils.isEmpty(show.getSequences())
+        || !PluginQueueHelper.isSongLike(show, show.getPlayingNow())
+        || !JukeboxQueuePsaPolicy.thresholdReached(setting, show.getRequests())
+        || !PluginQueueHelper.isPsaSequence(show, setting.getSequenceName())) {
+      return Optional.empty();
+    }
+
+    // A PSA can run before a request leader, but a leader already playing must
+    // hand off directly to its song. Also let a sequence group finish first.
+    if (!"LEADER".equals(marker) && !PluginQueueHelper.isSongLike(show, nextRequest.getSequence().getName())) {
+      return Optional.empty();
+    }
+    String nextGroup = nextRequest.getSequence().getGroup();
+    if (StringUtils.isNotBlank(nextGroup) && show.getSequences().stream().anyMatch(sequence ->
+        StringUtils.equalsIgnoreCase(sequence.getName(), show.getPlayingNow())
+            && StringUtils.equalsIgnoreCase(sequence.getGroup(), nextGroup))) {
+      return Optional.empty();
+    }
+
+    return show.getSequences().stream()
+        .filter(sequence -> JukeboxQueuePsaPolicy.selects(setting, sequence.getName())
+            && Boolean.TRUE.equals(sequence.getActive()))
+        .findFirst()
+        .filter(sequence -> Show.mongoCollection().updateOne(
+            Filters.and(
+                Filters.eq("showToken", show.getShowToken()),
+                Filters.eq("playingNow", show.getPlayingNow()),
+                Filters.eq("preferences.viewerControlMode", ViewerControlMode.JUKEBOX.name()),
+                Filters.eq("preferences.psaEnabled", true),
+                Filters.eq("jukeboxQueuePsa.sequenceName", setting.getSequenceName()),
+                Filters.eq("jukeboxQueuePsa.threshold", setting.getThreshold()),
+                Filters.elemMatch("psaSequences", Filters.and(
+                    Filters.eq("name", setting.getSequenceName()), Filters.ne("enabled", false))),
+                Filters.elemMatch("sequences", Filters.and(
+                    Filters.eq("name", sequence.getName()), Filters.eq("active", true))),
+                Filters.ne("jukeboxQueuePsaPlayed", true),
+                Filters.ne("requests.viewerRequested", "OVERRIDE"),
+                Filters.expr(JukeboxQueuePsaPolicy.thresholdReachedExpression())),
+            Updates.set("jukeboxQueuePsaPlayed", true)).getModifiedCount() == 1);
+  }
+
+  private boolean removePlayedJukeboxRequest(Show show, Request request) {
+    Bson showFilter = Filters.eq("showToken", show.getShowToken());
+    if (show.getJukeboxQueuePsa() == null) {
+      Show.mongoCollection().updateOne(showFilter, Updates.combine(
+          Updates.pull("requests", Filters.eq("position", request.getPosition())),
+          Updates.set("sequences", show.getSequences()),
+          Updates.set("sequenceGroups", show.getSequenceGroups())));
+      return true;
+    }
+
+    String requesterKey = request.getQueueRequesterKey();
+    Document matchesRequest = new Document("$and", List.of(
+        new Document("$eq", List.of("$$queued.position", request.getPosition())),
+        new Document("$eq", List.of("$$queued.sequence.name", new Document("$literal", request.getSequence().getName()))),
+        new Document("$eq", List.of(new Document("$ifNull", List.of("$$queued.queueRequesterKey", "")),
+            requesterKey == null ? "" : requesterKey))));
+    Document remaining = new Document("$filter", new Document("input", "$requests")
+        .append("as", "queued")
+        .append("cond", new Document("$not", List.of(matchesRequest))));
+    // Re-arm against the queue after removal in the same atomic operation.
+    // Even if another viewer fills that slot immediately, the dip is recorded.
+    return Show.mongoCollection().updateOne(
+        Filters.and(showFilter, Filters.elemMatch("requests", Filters.and(
+            Filters.eq("position", request.getPosition()),
+            Filters.eq("sequence.name", request.getSequence().getName()),
+            Filters.eq("queueRequesterKey", requesterKey)))),
+        List.of(new Document("$set", new Document("requests", remaining)
+                .append("sequences", new Document("$literal", show.getSequences()))
+                .append("sequenceGroups", new Document("$literal", show.getSequenceGroups()))),
+            new Document("$set", new Document("jukeboxQueuePsaPlayed", new Document("$and", List.of(
+                new Document("$eq", List.of("$jukeboxQueuePsaPlayed", true)),
+                JukeboxQueuePsaPolicy.thresholdReachedExpression())))))).getMatchedCount() == 1;
   }
 
   private void updateVisibilityCounts(Show show, Request request) {
@@ -608,6 +695,11 @@ public class PluginService {
       List<Sequence> sequences = show.getSequences() != null ? show.getSequences() : Collections.emptyList();
       List<PsaSequence> psaSequences = show.getPsaSequences() != null ? show.getPsaSequences() : Collections.emptyList();
       List<SequenceGroup> sequenceGroups = show.getSequenceGroups() != null ? show.getSequenceGroups() : Collections.emptyList();
+      if (JukeboxQueuePsaPolicy.selects(show.getJukeboxQueuePsa(), request.getPlaylist())) {
+        psaSequences.stream()
+            .filter(psa -> psa != null && JukeboxQueuePsaPolicy.selects(show.getJukeboxQueuePsa(), psa.getName()))
+            .forEach(psa -> psa.setLastPlayed(LocalDateTime.now()));
+      }
 
       Optional<Sequence> whatsPlayingSequence = sequences.stream()
           .filter(sequence -> StringUtils.equalsIgnoreCase(sequence.getName(), request.getPlaylist()))
@@ -655,6 +747,7 @@ public class PluginService {
           .map(StringUtils::lowerCase)
           .collect(Collectors.toSet());
 
+      int requestsBeforePsa = CollectionUtils.size(show.getRequests());
       this.handleManagedPSA(sequencesPlayed, show, psaNamesLowerCase);
 
       // Clear viewer IPs before persisting, but PRESERVE operator-injection
@@ -674,24 +767,33 @@ public class PluginService {
         show.getVotes().forEach(vote -> vote.setViewersVoted(new ArrayList<>()));
       }
 
-      // Atomic update for all the modified fields. nextPsaOverride is included
-      // because handlePsaOverride clears it in memory after consuming —
-      // without persisting that null, the pill on Special Roles would never
-      // disappear after FPP fires the override (PSA-v2 PR-2 smoke-test bug).
-      Show.mongoCollection().updateOne(
-          Filters.eq("showToken", show.getShowToken()),
-          Updates.combine(
-              Updates.set("playingNow", request.getPlaylist()),
-              Updates.set("preferences.sequencesPlayed", sequencesPlayed),
-              Updates.set("preferences.lastPlayCountedAt", show.getPreferences().getLastPlayCountedAt()),
-              Updates.set("sequences", sequences),
-              Updates.set("sequenceGroups", sequenceGroups),
-              Updates.set("psaSequences", show.getPsaSequences() != null ? show.getPsaSequences() : new ArrayList<>()),
-              Updates.set("requests", show.getRequests() != null ? show.getRequests() : new ArrayList<>()),
-              Updates.set("votes", show.getVotes() != null ? show.getVotes() : new ArrayList<>()),
-              Updates.set("nextPsaOverride", show.getNextPsaOverride())
-          )
-      );
+      List<Bson> updates = new ArrayList<>(List.of(
+          Updates.set("playingNow", request.getPlaylist()),
+          Updates.set("preferences.sequencesPlayed", sequencesPlayed),
+          Updates.set("preferences.lastPlayCountedAt", show.getPreferences().getLastPlayCountedAt()),
+          Updates.set("sequences", sequences),
+          Updates.set("sequenceGroups", sequenceGroups),
+          Updates.set("psaSequences", psaSequences),
+          Updates.set("votes", show.getVotes() != null ? show.getVotes() : new ArrayList<>()),
+          Updates.set("nextPsaOverride", show.getNextPsaOverride())));
+      List<Request> requests = show.getRequests() == null ? List.of() : show.getRequests();
+      Bson showFilter = Filters.eq("showToken", show.getShowToken());
+      if (show.getJukeboxQueuePsa() == null) {
+        updates.add(Updates.set("requests", requests));
+      } else if (requests.size() > requestsBeforePsa) {
+        // The viewer API can append requests while FPP reports a song change.
+        // Append only the newly queued cadence entries, never an old queue snapshot.
+        updates.add(Updates.pushEach("requests", requests.subList(requestsBeforePsa, requests.size())));
+      }
+      Show.mongoCollection().updateOne(showFilter, Updates.combine(updates));
+      if (show.getJukeboxQueuePsa() != null) {
+        Show.mongoCollection().updateOne(
+            Filters.and(showFilter, Filters.exists("requests.viewerRequested")),
+            Updates.unset("requests.$[viewer].viewerRequested"),
+            new UpdateOptions().arrayFilters(List.of(Filters.and(
+                Filters.exists("viewer.viewerRequested"),
+                Filters.nin("viewer.viewerRequested", OPERATOR_INJECTION_MARKERS)))));
+      }
     } else {
       // Clear playing fields
       Show.mongoCollection().updateOne(
@@ -878,6 +980,7 @@ public class PluginService {
     List<PsaSequence> burst = psaSequences.stream()
         .filter(Objects::nonNull)
         .filter(psa -> !Boolean.FALSE.equals(psa.getEnabled()))
+        .filter(psa -> !JukeboxQueuePsaPolicy.selects(show.getJukeboxQueuePsa(), psa.getName()))
         .filter(psa -> StringUtils.isBlank(excludeName) || !StringUtils.equalsIgnoreCase(psa.getName(), excludeName))
         .filter(psa -> this.sequenceExistsInFPP(show, psa.getName()))
         .sorted(Comparator
@@ -911,6 +1014,7 @@ public class PluginService {
     Optional<PsaSequence> nextPsaSequence = psaSequences.stream()
         .filter(Objects::nonNull)
         .filter(psa -> !Boolean.FALSE.equals(psa.getEnabled()))
+        .filter(psa -> !JukeboxQueuePsaPolicy.selects(show.getJukeboxQueuePsa(), psa.getName()))
         .filter(psa -> this.sequenceExistsInFPP(show, psa.getName()))
         .min(Comparator
             .comparing(PsaSequence::getLastPlayed, Comparator.nullsFirst(Comparator.naturalOrder()))
@@ -1235,6 +1339,7 @@ public class PluginService {
             Optional<PsaSequence> nextPsaSequence = show.getPsaSequences().stream()
                 .filter(Objects::nonNull)
                 .filter(psaSequence -> !Boolean.FALSE.equals(psaSequence.getEnabled()))
+                .filter(psa -> !JukeboxQueuePsaPolicy.selects(show.getJukeboxQueuePsa(), psa.getName()))
                 .min(Comparator
                     .comparing(PsaSequence::getLastPlayed, Comparator.nullsFirst(Comparator.naturalOrder()))
                     .thenComparing(psaSequence -> psaSequence.getOrder() != null ? psaSequence.getOrder() : Integer.MAX_VALUE)
@@ -1417,6 +1522,7 @@ public class PluginService {
         Filters.eq("showToken", show.getShowToken()),
         Updates.combine(
             Updates.set("requests", new ArrayList<>()),
+            Updates.unset("jukeboxQueuePsaPlayed"),
             Updates.set("votes", new ArrayList<>()),
             // Clear the persisted playingNext with the queue, or the viewer's
             // addSequenceToQueue keeps rejecting it as already requested.

@@ -1,6 +1,7 @@
 package com.remotefalcon.library.quarkus.entity;
 
 import com.remotefalcon.library.enums.ShowRole;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.remotefalcon.library.models.*;
 import io.quarkus.mongodb.panache.common.MongoEntity;
 import lombok.*;
@@ -79,6 +80,14 @@ public class Show extends PanacheMongoEntity {
     // PSA-v2 Q7 — operator-picked next PSA, fires once at the next sequence
     // boundary (out-of-band from cadence) and then clears. Null = no override.
     private String nextPsaOverride;
+    @Ignore
+    private JukeboxQueuePsa jukeboxQueuePsa;
+    @Ignore
+    private Boolean jukeboxQueuePsaPlayed;
+    @Ignore
+    @JsonIgnore
+    @ToString.Exclude
+    private String jukeboxQueueRequesterSecret;
 
     // 2FA PRD §6.2 — opt-in TOTP second factor. @Ignore keeps the whole
     // config (encrypted secret + hashed recovery codes) out of the viewer /

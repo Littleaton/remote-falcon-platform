@@ -169,6 +169,12 @@ public class GraphQLController {
         return this.graphQLMutationService.setNextPsaOverride(name);
     }
 
+    @MutationMapping
+    @RequiresAccess
+    public Boolean updateJukeboxQueuePsa(@Argument String sequenceName, @Argument int threshold) {
+        return this.graphQLMutationService.updateJukeboxQueuePsa(sequenceName, threshold);
+    }
+
     // #167 — force any active song to play next, stat-neutral. Null cancels.
     @MutationMapping
     @RequiresAccess

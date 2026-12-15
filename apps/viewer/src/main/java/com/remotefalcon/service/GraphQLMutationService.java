@@ -5,6 +5,7 @@ import com.remotefalcon.library.enums.StatusResponse;
 import com.remotefalcon.library.models.*;
 import com.remotefalcon.library.quarkus.entity.Show;
 import com.remotefalcon.library.util.IpMatcher;
+import com.remotefalcon.library.util.JukeboxQueuePsaPolicy;
 import com.remotefalcon.library.util.NightlyPlayLimitHelper;
 import com.remotefalcon.library.util.PluginQueueHelper;
 import com.remotefalcon.metrics.ViewerMetrics;
@@ -184,6 +185,8 @@ public class GraphQLMutationService {
       Optional<Sequence> requestedSequence = show.get().getSequences().stream()
           .filter(seq -> StringUtils.equalsIgnoreCase(seq.getName(), name))
           .findFirst();
+      String requesterKey = JukeboxQueuePsaPolicy.requesterKey(
+          existingShow.getJukeboxQueuePsa(), existingShow.getJukeboxQueueRequesterSecret(), clientIp);
       if (requestedSequence.isPresent()) {
         this.checkIfSequenceUnavailable(show.get(), requestedSequence.get());
         this.checkIfSequenceRequested(show.get(), requestedSequence.get());
@@ -211,6 +214,8 @@ public class GraphQLMutationService {
             .sequence(requestedSequence.get())
             .ownerRequested(false)
             .viewerRequested(StringUtils.isEmpty(clientIp) ? "" : clientIp)
+            .queueRequesterKey(PluginQueueHelper.isSongLike(existingShow, requestedSequence.get().getName())
+                ? requesterKey : null)
             .position(Math.toIntExact(leaderSequence.isPresent() ? nextPosition + 1 : nextPosition))
             .build();
         // #175 — the stats-excluded list is documented as covering requests
@@ -308,6 +313,8 @@ public class GraphQLMutationService {
                 .sequence(sequencesInGroup.get(i))
                 .ownerRequested(false)
                 .viewerRequested(StringUtils.isEmpty(clientIp) ? "" : clientIp)
+                .queueRequesterKey(PluginQueueHelper.isSongLike(existingShow, sequencesInGroup.get(i).getName())
+                    ? requesterKey : null)
                 .position(Math.toIntExact(startPosition + i))
                 .build();
             requests.add(request);
@@ -718,6 +725,7 @@ public class GraphQLMutationService {
       // handlePsaRoundRobin so all PSA pickers order identically.
       Optional<PsaSequence> nextPsaSequence = show.getPsaSequences().stream()
           .filter(psa -> psa != null && !Boolean.FALSE.equals(psa.getEnabled()))
+          .filter(psa -> !JukeboxQueuePsaPolicy.selects(show.getJukeboxQueuePsa(), psa.getName()))
           .min(Comparator
               .comparing(PsaSequence::getLastPlayed, Comparator.nullsFirst(Comparator.naturalOrder()))
               .thenComparing(psa -> psa.getOrder() != null ? psa.getOrder() : Integer.MAX_VALUE)

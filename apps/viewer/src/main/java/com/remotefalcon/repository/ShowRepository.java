@@ -74,6 +74,7 @@ public class ShowRepository implements PanacheMongoRepository<Show> {
                 "stats.votingWin",         // Voting win stats not needed
                 "stats.jukebox",           // Jukebox stats not needed
                 "showToken",               // Sensitive authentication token
+                "jukeboxQueueRequesterSecret",
                 "email",                   // Sensitive PII
                 "password",                // Sensitive
                 "lastLoginIp",             // Sensitive field

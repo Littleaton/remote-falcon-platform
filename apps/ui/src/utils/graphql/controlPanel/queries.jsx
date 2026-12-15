@@ -111,6 +111,10 @@ export const SIGN_IN = gql`
       requestLeaderSequence
       voteLeaderSequence
       nextPsaOverride
+      jukeboxQueuePsa {
+        sequenceName
+        threshold
+      }
       pages {
         name
         active
@@ -257,6 +261,10 @@ export const VERIFY_MFA = gql`
       requestLeaderSequence
       voteLeaderSequence
       nextPsaOverride
+      jukeboxQueuePsa {
+        sequenceName
+        threshold
+      }
       pages {
         name
         active
@@ -406,6 +414,10 @@ export const GET_SHOW = gql`
       requestLeaderSequence
       voteLeaderSequence
       nextPsaOverride
+      jukeboxQueuePsa {
+        sequenceName
+        threshold
+      }
       pages {
         name
         active
@@ -460,6 +472,10 @@ export const GET_SHOW_DASHBOARD_POLL = gql`
       requestLeaderSequence
       voteLeaderSequence
       nextPsaOverride
+      jukeboxQueuePsa {
+        sequenceName
+        threshold
+      }
       preferences {
         viewerControlEnabled
         viewerPageViewOnly
@@ -850,6 +866,10 @@ export const GET_SHOW_BY_SHOW_NAME = gql`
       requestLeaderSequence
       voteLeaderSequence
       nextPsaOverride
+      jukeboxQueuePsa {
+        sequenceName
+        threshold
+      }
       pages {
         name
         active
@@ -984,6 +1004,10 @@ export const GET_SHOW_BY_EMAIL = gql`
       requestLeaderSequence
       voteLeaderSequence
       nextPsaOverride
+      jukeboxQueuePsa {
+        sequenceName
+        threshold
+      }
       pages {
         name
         active

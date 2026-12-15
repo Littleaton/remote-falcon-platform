@@ -115,6 +115,38 @@ class AddSequenceToQueueIntegrationTest {
   }
 
   @Test
+  void jukeboxQueuePsa_recordsDistinctRequesterKeysWithoutReadingTheShowToken() {
+    Show show = showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow();
+    show.setJukeboxQueuePsa(new JukeboxQueuePsa("Busy Car", 3));
+    show.setJukeboxQueueRequesterSecret("test-queue-secret");
+    showRepository.update(show);
+
+    addRequestFrom("Jingle Bells", "192.0.2.1");
+    addRequestFrom("Silent Night", "192.0.2.2");
+
+    List<Request> requests = showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow().getRequests();
+    assertEquals(2, requests.size());
+    assertNotNull(requests.get(0).getQueueRequesterKey());
+    assertNotNull(requests.get(1).getQueueRequesterKey());
+    assertNotEquals(requests.get(0).getQueueRequesterKey(), requests.get(1).getQueueRequesterKey());
+    assertNotEquals(requests.get(0).getViewerRequested(), requests.get(0).getQueueRequesterKey());
+  }
+
+  private void addRequestFrom(String song, String ip) {
+    String mutation = """
+        mutation { addSequenceToQueue(showSubdomain: "%s", name: "%s", latitude: 40.7128, longitude: -74.0060) }
+        """.formatted(TEST_SUBDOMAIN, song);
+    given()
+        .contentType(ContentType.JSON)
+        .header("CF-Connecting-IP", ip)
+        .body(buildGraphQLRequest(mutation))
+        .post("/graphql")
+        .then()
+        .statusCode(200)
+        .body("data.addSequenceToQueue", is(true));
+  }
+
+  @Test
   @Order(2)
   @DisplayName("E2E: Fail to add sequence when queue is full")
   void testAddSequenceToQueue_QueueFull() {
