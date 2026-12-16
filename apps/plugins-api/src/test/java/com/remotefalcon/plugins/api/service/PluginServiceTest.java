@@ -69,6 +69,16 @@ class PluginServiceTest {
     return show;
   }
 
+  private NextPlaylistResponse nextFromPersistedQueue() {
+    // The service only hands a request to FPP once it has removed the stored row.
+    baseShow.persist();
+    try {
+      return pluginService.nextPlaylistInQueue();
+    } finally {
+      baseShow.delete();
+    }
+  }
+
   @Test
   void nextPlaylistInQueue_emptyQueue_returnsDefault() {
     baseShow.setRequests(new ArrayList<>());
@@ -93,7 +103,7 @@ class PluginServiceTest {
         Request.builder().position(1).sequence(seq2).build()
     )));
 
-    NextPlaylistResponse resp = pluginService.nextPlaylistInQueue();
+    NextPlaylistResponse resp = nextFromPersistedQueue();
     assertEquals("B", resp.getNextPlaylist());
     assertEquals(7, resp.getPlaylistIndex());
     // Group visibility should increment by hideSequenceCount+1 => 3
@@ -307,7 +317,7 @@ class PluginServiceTest {
         Request.builder().position(1).sequence(seq).build()
     )));
 
-    NextPlaylistResponse resp = pluginService.nextPlaylistInQueue();
+    NextPlaylistResponse resp = nextFromPersistedQueue();
     assertEquals("Solo", resp.getNextPlaylist());
     assertEquals(1, resp.getPlaylistIndex());
     Optional<Sequence> seqOpt = baseShow.getSequences().stream().filter(s -> Objects.equals("Solo", s.getName())).findFirst();
@@ -337,7 +347,7 @@ class PluginServiceTest {
         Request.builder().position(1).sequence(psa).build(),
         Request.builder().position(2).sequence(song).build())));
 
-    NextPlaylistResponse resp = pluginService.nextPlaylistInQueue();
+    NextPlaylistResponse resp = nextFromPersistedQueue();
     assertEquals("PSA1", resp.getNextPlaylist());
     assertEquals(99, resp.getPlaylistIndex());
   }
@@ -354,7 +364,7 @@ class PluginServiceTest {
         Request.builder().position(1).sequence(psa).build(),
         Request.builder().position(2).sequence(psa).build())));
 
-    NextPlaylistResponse resp = pluginService.nextPlaylistInQueue();
+    NextPlaylistResponse resp = nextFromPersistedQueue();
     assertEquals("PSA1", resp.getNextPlaylist());
     assertEquals(99, resp.getPlaylistIndex());
   }
@@ -376,7 +386,7 @@ class PluginServiceTest {
         Request.builder().position(3).sequence(psa1).build(),
         Request.builder().position(4).sequence(song).build())));
 
-    NextPlaylistResponse resp = pluginService.nextPlaylistInQueue();
+    NextPlaylistResponse resp = nextFromPersistedQueue();
     assertEquals("PSA1", resp.getNextPlaylist());
     assertEquals(98, resp.getPlaylistIndex());
   }
@@ -393,7 +403,7 @@ class PluginServiceTest {
         Request.builder().position(1).sequence(leader).build(),
         Request.builder().position(2).sequence(song).build())));
 
-    NextPlaylistResponse resp = pluginService.nextPlaylistInQueue();
+    NextPlaylistResponse resp = nextFromPersistedQueue();
     assertEquals("ReqLeader", resp.getNextPlaylist());
     assertEquals(50, resp.getPlaylistIndex());
   }
@@ -1300,7 +1310,7 @@ class PluginServiceTest {
         Request.builder().position(2).sequence(allowed).build()   // different -> pick
     )));
 
-    NextPlaylistResponse resp = pluginService.nextPlaylistInQueue();
+    NextPlaylistResponse resp = nextFromPersistedQueue();
     assertEquals("AXmasSong", resp.getNextPlaylist());
     assertEquals(3, resp.getPlaylistIndex());
   }
@@ -1320,7 +1330,7 @@ class PluginServiceTest {
         Request.builder().position(2).sequence(b).build()
     )));
 
-    NextPlaylistResponse resp = pluginService.nextPlaylistInQueue();
+    NextPlaylistResponse resp = nextFromPersistedQueue();
     // No alternative category in the queue -> rule yields to the head.
     assertEquals("NonXmasA", resp.getNextPlaylist());
   }
@@ -1338,7 +1348,7 @@ class PluginServiceTest {
         Request.builder().position(1).sequence(head).build()
     )));
 
-    NextPlaylistResponse resp = pluginService.nextPlaylistInQueue();
+    NextPlaylistResponse resp = nextFromPersistedQueue();
     // Category exists but isn't flagged -> rule inactive, head plays.
     assertEquals("NonXmasHead", resp.getNextPlaylist());
   }
@@ -1360,7 +1370,7 @@ class PluginServiceTest {
         Request.builder().position(2).sequence(allowed).build()
     )));
 
-    NextPlaylistResponse resp = pluginService.nextPlaylistInQueue();
+    NextPlaylistResponse resp = nextFromPersistedQueue();
     assertEquals("OwnerNonXmas", resp.getNextPlaylist());
   }
 
@@ -1378,7 +1388,7 @@ class PluginServiceTest {
         Request.builder().position(1).sequence(head).build()
     )));
 
-    NextPlaylistResponse resp = pluginService.nextPlaylistInQueue();
+    NextPlaylistResponse resp = nextFromPersistedQueue();
     assertEquals("NonXmasHead", resp.getNextPlaylist());
   }
 
@@ -1492,7 +1502,7 @@ class PluginServiceTest {
         Request.builder().position(2).sequence(fresh).build()
     )));
 
-    NextPlaylistResponse resp = pluginService.nextPlaylistInQueue();
+    NextPlaylistResponse resp = nextFromPersistedQueue();
     assertEquals("Fresh", resp.getNextPlaylist());
     assertEquals(2, resp.getPlaylistIndex());
   }
@@ -1508,7 +1518,7 @@ class PluginServiceTest {
         Request.builder().position(2).sequence(b).build()
     )));
 
-    NextPlaylistResponse resp = pluginService.nextPlaylistInQueue();
+    NextPlaylistResponse resp = nextFromPersistedQueue();
     // Everything is capped -> rule yields to the head rather than play silence.
     assertEquals("CapA", resp.getNextPlaylist());
   }
@@ -1522,7 +1532,7 @@ class PluginServiceTest {
         Request.builder().position(1).sequence(hot).build()
     )));
 
-    NextPlaylistResponse resp = pluginService.nextPlaylistInQueue();
+    NextPlaylistResponse resp = nextFromPersistedQueue();
     assertEquals("Hot", resp.getNextPlaylist());
   }
 
