@@ -1,5 +1,6 @@
 package com.remotefalcon.plugins.api.service;
 
+import com.mongodb.MongoException;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.UpdateOptions;
 import com.mongodb.client.model.Updates;
@@ -12,6 +13,7 @@ import com.remotefalcon.library.quarkus.entity.Show;
 import com.remotefalcon.library.util.PluginQueueHelper;
 import com.remotefalcon.plugins.api.context.ShowContext;
 import com.remotefalcon.plugins.api.model.*;
+import com.remotefalcon.plugins.api.repository.PsaPlayHistoryRepository;
 
 import io.quarkus.logging.Log;
 import jakarta.enterprise.context.RequestScoped;
@@ -41,6 +43,9 @@ public class PluginService {
 
   @Inject
   com.remotefalcon.plugins.api.repository.ShowRepository showRepository;
+
+  @Inject
+  PsaPlayHistoryRepository psaPlayHistoryRepository;
 
   @Inject
   @ConfigProperty(name = "sequence.limit")
@@ -676,6 +681,16 @@ public class PluginService {
               .entity(PluginResponse.builder().message("Preferences not found").build())
               .build()
       );
+    }
+
+    String reportedPlaylist = request.getPlaylist();
+    if (show.id != null) {
+      String psa = PluginQueueHelper.isPsaSequence(show, reportedPlaylist) ? reportedPlaylist : null;
+      try {
+        psaPlayHistoryRepository.recordReport(show.id, psa);
+      } catch (MongoException error) {
+        LOG.warn("Could not record a PSA playback report", error);
+      }
     }
 
     boolean hasPlaylist = StringUtils.isNotEmpty(request.getPlaylist());

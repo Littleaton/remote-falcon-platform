@@ -288,6 +288,16 @@ type PsaPlay {
     requestsAfter: Int
 }
 
+type PsaPlays {
+    plays: [ReportedPsaPlay!]!
+    total: Int!
+}
+
+type ReportedPsaPlay {
+    name: String!
+    reportedAtMs: Long!
+}
+
 type WrappedSummary {
     showName: String
     season: String

@@ -10,14 +10,18 @@ import com.remotefalcon.plugins.api.model.UpdateNextScheduledRequest;
 import com.remotefalcon.plugins.api.model.UpdateWhatsPlayingRequest;
 import com.remotefalcon.plugins.api.model.ViewerControlRequest;
 import com.remotefalcon.plugins.api.model.PluginVersion;
+import com.remotefalcon.plugins.api.repository.PsaPlayHistoryRepository;
 import com.remotefalcon.plugins.api.repository.ShowRepository;
+import com.mongodb.client.model.Filters;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.RestAssured;
 import io.restassured.http.ContentType;
 import jakarta.inject.Inject;
+import org.bson.Document;
 import org.junit.jupiter.api.*;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -39,6 +43,9 @@ class PluginControllerIntegrationTest {
 
   @Inject
   ShowRepository showRepository;
+
+  @Inject
+  PsaPlayHistoryRepository psaPlayHistoryRepository;
 
   private static final String TEST_SHOW_TOKEN = "integration-test-token";
   private static final String BASE_PATH = "/remote-falcon-plugins-api";
@@ -63,7 +70,10 @@ class PluginControllerIntegrationTest {
   void tearDown() {
     // Clean up test data after each test
     showRepository.findByShowToken(TEST_SHOW_TOKEN)
-        .ifPresent(show -> showRepository.delete(show));
+        .ifPresent(show -> {
+          psaPlayHistoryRepository.collection().deleteOne(Filters.eq("_id", show.id));
+          showRepository.delete(show);
+        });
   }
 
   @Test
@@ -188,6 +198,34 @@ class PluginControllerIntegrationTest {
     assertEquals(Set.copyOf(names), Set.copyOf(played.subList(3, 6)));
     assertNotEquals(played.get(2), played.get(3));
     assertNotEquals(played.subList(0, 3), played.subList(3, 6));
+  }
+
+  @Test
+  void psaHistory_recordsFppReportsWithoutCountingQueueingOrDuplicateReports() {
+    Show show = showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow();
+    String psa = "Test Song 2";
+    show.getPsaSequences().add(PsaSequence.builder().name(psa).enabled(true).build());
+    show.setNextPsaOverride(psa);
+    showRepository.update(show);
+
+    reportPlaylist("Test Song 1");
+    assertNextJukeboxItem(psa);
+    assertNull(psaPlayHistoryRepository.collection().find(Filters.eq("_id", show.id)).first());
+
+    Instant before = Instant.now().minusSeconds(1);
+    reportPlaylist(psa);
+    reportPlaylist("test song 2");
+    reportPlaylist("Test Song 1");
+    reportPlaylist(psa);
+    Instant after = Instant.now().plusSeconds(1);
+
+    Document history = psaPlayHistoryRepository.collection().find(Filters.eq("_id", show.id)).first();
+    assertNotNull(history);
+    List<Document> plays = history.getList("plays", Document.class);
+    assertEquals(List.of(psa, psa), plays.stream().map(play -> play.getString("name")).toList());
+    assertTrue(plays.stream().allMatch(play -> play.getDate("reportedAt").toInstant().isAfter(before)
+        && play.getDate("reportedAt").toInstant().isBefore(after)));
+    assertFalse(plays.getFirst().getDate("reportedAt").before(plays.getLast().getDate("reportedAt")));
   }
 
   private void reportPlaylist(String name) {

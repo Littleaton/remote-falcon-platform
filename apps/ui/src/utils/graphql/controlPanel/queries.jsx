@@ -595,6 +595,18 @@ export const PSA_EFFECTIVENESS = gql`
   }
 `;
 
+export const PSA_PLAYS = gql`
+  query PsaPlays($startDate: Long!, $endDate: Long!, $offset: Int!, $limit: Int!) @api(name: controlPanel) {
+    psaPlays(startDate: $startDate, endDate: $endDate, offset: $offset, limit: $limit) {
+      total
+      plays {
+        name
+        reportedAtMs
+      }
+    }
+  }
+`;
+
 export const DASHBOARD_LIVE_STATS = gql`
   query ($startDate: Long!, $endDate: Long!, $timezone: String) @api(name: controlPanel) {
     dashboardLiveStats(startDate: $startDate, endDate: $endDate, timezone: $timezone) {

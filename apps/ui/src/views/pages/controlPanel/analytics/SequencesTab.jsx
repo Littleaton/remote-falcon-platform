@@ -15,6 +15,7 @@ import { trackPosthogEvent } from '../../../../utils/analytics/posthog';
 import { ViewerControlMode } from '../../../../utils/enum';
 
 import PsaEffectiveness from './PsaEffectiveness';
+import PsaPlays from './PsaPlays';
 import RequestConversion from './RequestConversion';
 import useAnalyticsFilters from './useAnalyticsFilters';
 import useDashboardStats from './useDashboardStats';
@@ -575,6 +576,9 @@ const SequencesTab = ({ mode }) => (
       </Grid>
       <Grid item xs={12} lg={5}>
         <PsaEffectiveness />
+      </Grid>
+      <Grid item xs={12}>
+        <PsaPlays />
       </Grid>
     </Grid>
   </SequencesAnalyticsModeContext.Provider>

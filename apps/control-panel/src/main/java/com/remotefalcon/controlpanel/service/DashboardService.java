@@ -16,12 +16,14 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
 import com.remotefalcon.controlpanel.dto.TokenDTO;
+import com.remotefalcon.controlpanel.repository.PsaPlayHistoryRepository;
 import com.remotefalcon.controlpanel.repository.ShowRepository;
 import com.remotefalcon.controlpanel.repository.StatsRepository;
 import com.remotefalcon.controlpanel.request.DownloadStatsToExcelRequest;
 import com.remotefalcon.controlpanel.response.dashboard.DashboardHourlyStatsResponse;
 import com.remotefalcon.controlpanel.response.dashboard.DashboardLiveStatsResponse;
 import com.remotefalcon.controlpanel.response.dashboard.DashboardStatsResponse;
+import com.remotefalcon.controlpanel.response.dashboard.PsaPlaysResponse;
 import com.remotefalcon.controlpanel.response.dashboard.ViewerSessionsResponse;
 import com.remotefalcon.controlpanel.response.dashboard.WrappedSummaryResponse;
 import com.remotefalcon.controlpanel.util.AuthUtil;
@@ -45,6 +47,7 @@ public class DashboardService {
   private final ExcelUtil excelUtil;
   private final ShowRepository showRepository;
   private final StatsRepository statsRepository;
+  private final PsaPlayHistoryRepository psaPlayHistoryRepository;
   private final ClientUtil clientUtil;
 
   // Sliding-window rate limit for the public, unauth wrappedSummary
@@ -260,6 +263,14 @@ public class DashboardService {
     return com.remotefalcon.controlpanel.response.dashboard.PsaEffectivenessResponse.builder()
             .psaPlays(plays)
             .build();
+  }
+
+  public PsaPlaysResponse psaPlays(long startDate, long endDate, int offset, int limit) {
+    String showToken = jwtUtil.getJwtPayload().getShowToken();
+    Show show = showRepository.findByShowTokenForPsaConfig(showToken)
+        .orElseThrow(() -> new RuntimeException(StatusResponse.SHOW_NOT_FOUND.name()));
+    return psaPlayHistoryRepository.findPlays(show.getId(), startDate, endDate,
+        Math.clamp(offset, 0, PsaPlayHistory.MAX_PLAYS), Math.clamp(limit, 1, 100));
   }
 
   // PRD A1 — viewer session retrieval for the audience-tab views (V5/V6/V7/V8).

@@ -12,6 +12,7 @@ import com.remotefalcon.library.documents.Show;
 import com.remotefalcon.library.models.*;
 import com.remotefalcon.controlpanel.response.dashboard.DashboardLiveStatsResponse;
 import com.remotefalcon.controlpanel.response.dashboard.DashboardStatsResponse;
+import com.remotefalcon.controlpanel.response.dashboard.PsaPlaysResponse;
 import com.remotefalcon.controlpanel.service.DashboardService;
 import com.remotefalcon.controlpanel.service.GraphQLMutationService;
 import com.remotefalcon.controlpanel.service.GraphQLQueryService;
@@ -414,6 +415,13 @@ public class GraphQLController {
     @RequiresAccess()
     public com.remotefalcon.controlpanel.response.dashboard.PsaEffectivenessResponse psaEffectiveness(@Argument String timezone) {
         return dashboardService.psaEffectiveness(timezone);
+    }
+
+    @QueryMapping
+    @RequiresAccess
+    public PsaPlaysResponse psaPlays(@Argument long startDate, @Argument long endDate,
+                                    @Argument int offset, @Argument int limit) {
+        return dashboardService.psaPlays(startDate, endDate, offset, limit);
     }
 
     // PUBLIC — no @RequiresAccess. Anyone with the show's wrappedShareToken
