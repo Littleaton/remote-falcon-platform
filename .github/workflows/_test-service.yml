@@ -66,6 +66,8 @@ jobs:
       - name: Run tests
         env:
           SERVICE: ${{ inputs.service }}
+          # Older Testcontainers clients default to Docker API 1.32, which the hosted runner rejects.
+          JAVA_TOOL_OPTIONS: -Dapi.version=1.44
         run: |
           set -euo pipefail
           # Each branch runs the test command that ALSO enforces the
