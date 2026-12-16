@@ -28,10 +28,11 @@ test('Veterans Day uses the Sunday through Saturday week containing November 11'
   assert.equal(seasonForDate(localDate('2026-11-08')), 'veterans');
   assert.equal(seasonForDate(localDate('2026-11-11')), 'veterans');
   assert.equal(seasonForDate(localDate('2026-11-14')), 'veterans');
-  assert.equal(seasonForDate(localDate('2026-11-15')), 'lights');
+  assert.equal(seasonForDate(localDate('2026-11-15')), 'autumn');
 });
 
-test('December always uses the Christmas theme and other dates use the neutral theme', () => {
+test('the late fall theme lasts through November 30 and Christmas starts December 1', () => {
+  assert.equal(seasonForDate(localDate('2026-11-30')), 'autumn');
   assert.equal(seasonForDate(localDate('2026-12-01')), 'christmas');
   assert.equal(seasonForDate(localDate('2026-12-31')), 'christmas');
   assert.equal(seasonForDate(localDate('2026-07-04')), 'lights');
@@ -45,12 +46,11 @@ test('date preview accepts only real YYYY-MM-DD calendar dates', () => {
 
 test('ships compressed hero, visit, and resting artwork for both new seasonal themes', async () => {
   for (const name of [
-    'hero-house-veterans-v1.jpg',
-    'hero-house-christmas-v1.jpg',
-    'visit-house-veterans-v1.jpg',
-    'visit-house-christmas-v2.jpg',
-    'admiral-gates-closed-veterans-v1.jpg',
-    'admiral-gates-closed-christmas-v1.jpg'
+    'hero-house-veterans-v11.jpg',
+    'hero-house-christmas-show-v2.jpg',
+    'house-christmas-show-v2.jpg',
+    'visit-house-veterans-v11.jpg',
+    'admiral-quiet-tribute-v2.jpg'
   ]) {
     const image = await stat(resolve(publicRoot, 'assets', name));
     assert.ok(image.isFile());

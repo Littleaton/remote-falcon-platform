@@ -1,5 +1,3 @@
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 export function veteransWeekRange(year) {
   const veteransDay = new Date(year, 10, 11, 12);
   const start = new Date(veteransDay);
@@ -19,8 +17,8 @@ export function seasonForDate(date = new Date()) {
 
   if (month === 10) {
     const { start, end } = veteransWeekRange(date.getFullYear());
-    const value = new Date(date.getFullYear(), month, day, 12).getTime();
-    if (value >= start.getTime() && value < end.getTime() + DAY_MS) return 'veterans';
+    if (day > end.getDate()) return 'autumn';
+    if (day >= start.getDate()) return 'veterans';
   }
 
   return 'lights';

@@ -71,11 +71,18 @@ test('serves seasonal HTML dynamically while keeping assets immutable', async ()
     assert.equal(christmas.headers.get('x-lights-on-admiral-season'), 'christmas');
     assert.equal(christmas.headers.get('cache-control'), 'no-cache, max-age=0');
     assert.ok(html.includes('<title>Lights On Admiral | Christmas Light Show in Herriman, Utah</title>'));
-    assert.ok(html.includes('https://lightsonadmiral.com/assets/hero-house-christmas-v1.jpg'));
+    assert.ok(html.includes('https://lightsonadmiral.com/assets/social-share-christmas-v2.jpg'));
 
     const veterans = await fetch(`${root}/?date=2026-11-11`);
     assert.equal(veterans.headers.get('x-lights-on-admiral-season'), 'veterans');
     assert.ok((await veterans.text()).includes('Lights On Admiral | Veterans Day Light Tribute'));
+
+    const autumn = await fetch(`${root}/?date=2026-11-17`);
+    assert.equal(autumn.headers.get('x-lights-on-admiral-season'), 'autumn');
+    const autumnHtml = await autumn.text();
+    assert.match(autumnHtml, /<title>Lights On Admiral \| Late Fall in Herriman, Utah<\/title>/);
+    assert.match(autumnHtml, /<meta name="description" content="[^"]*Christmas light show starts December 1/);
+    assert.match(autumnHtml, /<meta property="og:image" content="https:\/\/lightsonadmiral\.com\/assets\/hero-house-late-fall-v2\.jpg"/);
 
     const asset = await fetch(`${root}/assets/loa-christmas-crest.svg`);
     assert.equal(asset.status, 200);

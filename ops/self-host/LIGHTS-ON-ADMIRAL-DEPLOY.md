@@ -163,7 +163,8 @@ curl -fsSI http://127.0.0.1:3001/ | tr -d '\r' | grep -i '^x-lights-on-admiral-s
 The seasonal response header confirms that the site server selected the HTML
 metadata for the current `America/Denver` date. October returns `halloween`,
 the Sunday-through-Saturday week containing November 11 returns `veterans`,
-December returns `christmas`, and other dates return `lights`.
+the Sunday after that week through November 30 returns `autumn`, December
+returns `christmas`, and other dates return `lights`.
 
 If it does not become healthy, inspect only this service before changing
 anything else:
