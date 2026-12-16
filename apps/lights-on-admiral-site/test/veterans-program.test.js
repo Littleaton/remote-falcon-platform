@@ -11,7 +11,7 @@ const publicRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'publi
 test('uses a non-interactive automatic song program for Veterans Day', () => {
   const veterans = SITE_CONFIG.seasons.veterans;
 
-  assert.deepEqual(SITE_CONFIG.showHours, ['Nightly', '5:30 to 10:30 PM']);
+  assert.deepEqual(SITE_CONFIG.showHours, ['Nightly', '5:30 to 10:00 PM']);
   assert.equal(veterans.songExperience, 'automatic');
   assert.equal(veterans.songNavLabel, 'Program');
   assert.equal(veterans.dateRange, 'Veterans Day night through Saturday');

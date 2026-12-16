@@ -1,4 +1,4 @@
-import { SITE_CONFIG } from './config.js?v=20261207-christmas-show2';
+import { SITE_CONFIG } from './config.js?v=20261216-show-hours';
 import {
   RemoteFalconError,
   fetchShow,

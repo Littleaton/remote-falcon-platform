@@ -9,7 +9,7 @@ export const SITE_CONFIG = {
   youtubeUrl: 'https://www.youtube.com/@lightsonadmiral',
 
   fmFrequency: '107.7',
-  showHours: ['Nightly', '5:30 to 10:30 PM'],
+  showHours: ['Nightly', '5:30 to 10:00 PM'],
   directionsUrl: 'https://maps.app.goo.gl/JAw98A9neYv97QPk9',
   directionsLabel: 'Get directions',
   pulseMeshUrl: 'https://player.pulsemesh.io',
