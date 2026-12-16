@@ -35,6 +35,8 @@ type Show {
     requestLeaderSequence: String
     voteLeaderSequence: String
     nextPsaOverride: String
+    shufflePsas: Boolean
+    jukeboxQueuePsa: JukeboxQueuePsa
 
     showNotifications: [ShowNotification]
 
@@ -45,6 +47,11 @@ type Show {
     mfaEnabled: Boolean
 
     serviceToken: String
+}
+
+type JukeboxQueuePsa {
+    sequenceName: String!
+    threshold: Int
 }
 
 # 2FA — provisioning data returned by startMfaEnrollment (QR + manual
@@ -279,6 +286,16 @@ type PsaPlay {
     viewersAround: Int
     requestsBefore: Int
     requestsAfter: Int
+}
+
+type PsaPlays {
+    plays: [ReportedPsaPlay!]!
+    total: Int!
+}
+
+type ReportedPsaPlay {
+    name: String!
+    reportedAtMs: Long!
 }
 
 type WrappedSummary {

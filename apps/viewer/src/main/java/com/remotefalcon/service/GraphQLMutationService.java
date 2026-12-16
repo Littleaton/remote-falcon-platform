@@ -5,8 +5,10 @@ import com.remotefalcon.library.enums.StatusResponse;
 import com.remotefalcon.library.models.*;
 import com.remotefalcon.library.quarkus.entity.Show;
 import com.remotefalcon.library.util.IpMatcher;
+import com.remotefalcon.library.util.JukeboxQueuePsaPolicy;
 import com.remotefalcon.library.util.NightlyPlayLimitHelper;
 import com.remotefalcon.library.util.PluginQueueHelper;
+import com.remotefalcon.library.util.PsaRotation;
 import com.remotefalcon.metrics.ViewerMetrics;
 import com.remotefalcon.repository.ShowRepository;
 import com.remotefalcon.repository.VoteEventRepository;
@@ -37,6 +39,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 @JBossLog
@@ -163,6 +166,11 @@ public class GraphQLMutationService {
 
   public Boolean addSequenceToQueue(String showSubdomain, String name, Float latitude, Float longitude, String viewerId,
       String locationPermission) {
+    return addSequenceToQueue(showSubdomain, name, latitude, longitude, viewerId, locationPermission, null);
+  }
+
+  public Boolean addSequenceToQueue(String showSubdomain, String name, Float latitude, Float longitude, String viewerId,
+      String locationPermission, String playbackReceipt) {
     // Use optimized query that excludes large stats but keeps fields needed for validation
     Optional<Show> show = this.showRepository.findByShowSubdomainForMutations(showSubdomain);
     if (show.isPresent()) {
@@ -184,6 +192,8 @@ public class GraphQLMutationService {
       Optional<Sequence> requestedSequence = show.get().getSequences().stream()
           .filter(seq -> StringUtils.equalsIgnoreCase(seq.getName(), name))
           .findFirst();
+      String requesterKey = JukeboxQueuePsaPolicy.requesterKey(
+          existingShow.getJukeboxQueuePsa(), existingShow.getJukeboxQueueRequesterSecret(), clientIp);
       if (requestedSequence.isPresent()) {
         this.checkIfSequenceUnavailable(show.get(), requestedSequence.get());
         this.checkIfSequenceRequested(show.get(), requestedSequence.get());
@@ -211,6 +221,9 @@ public class GraphQLMutationService {
             .sequence(requestedSequence.get())
             .ownerRequested(false)
             .viewerRequested(StringUtils.isEmpty(clientIp) ? "" : clientIp)
+            .queueRequesterKey(PluginQueueHelper.isSongLike(existingShow, requestedSequence.get().getName())
+                ? requesterKey : null)
+            .playbackReceipt(playbackReceipt)
             .position(Math.toIntExact(leaderSequence.isPresent() ? nextPosition + 1 : nextPosition))
             .build();
         // #175 — the stats-excluded list is documented as covering requests
@@ -308,6 +321,9 @@ public class GraphQLMutationService {
                 .sequence(sequencesInGroup.get(i))
                 .ownerRequested(false)
                 .viewerRequested(StringUtils.isEmpty(clientIp) ? "" : clientIp)
+                .queueRequesterKey(PluginQueueHelper.isSongLike(existingShow, sequencesInGroup.get(i).getName())
+                    ? requesterKey : null)
+                .playbackReceipt(i == 0 ? playbackReceipt : null)
                 .position(Math.toIntExact(startPosition + i))
                 .build();
             requests.add(request);
@@ -586,7 +602,7 @@ public class GraphQLMutationService {
   private void checkIfSequenceRequested(Show show, Sequence requestedSequence) {
     if (this.isRequestedSequencePlayingNow(show, requestedSequence)) {
       this.logRejectedRequest(show.getShowSubdomain(), requestedSequence.getName(), null, StatusResponse.SEQUENCE_REQUESTED.name());
-      throw new CustomGraphQLExceptionResolver(StatusResponse.SEQUENCE_REQUESTED.name());
+      throw new CustomGraphQLExceptionResolver(StatusResponse.SEQUENCE_REQUESTED.name(), "SEQUENCE_PLAYING");
     }
     if (this.isRequestedSequencePlayingNext(show, requestedSequence)) {
       this.logRejectedRequest(show.getShowSubdomain(), requestedSequence.getName(), null, StatusResponse.SEQUENCE_REQUESTED.name());
@@ -671,18 +687,17 @@ public class GraphQLMutationService {
   }
 
   private void saveSequenceRequest(String showSubdomain, Show show, Sequence requestedSequence, String ipAddress) {
-    long nextPosition = this.showRepository.nextRequestPosition(show);
-    Request request = Request.builder()
-        .sequence(requestedSequence)
-        .ownerRequested(false)
-        .viewerRequested(StringUtils.isEmpty(ipAddress) ? "" : ipAddress)
-        .position(Math.toIntExact(nextPosition))
-        .build();
+    Request request = this.sequenceRequest(show, requestedSequence, ipAddress);
     this.showRepository.appendRequest(showSubdomain, request);
     if (CollectionUtils.isEmpty(show.getRequests())) {
       show.setRequests(new ArrayList<>());
     }
     show.getRequests().add(request);
+  }
+
+  private Request sequenceRequest(Show show, Sequence sequence, String marker) {
+    return Request.builder().sequence(sequence).ownerRequested(false).viewerRequested(marker)
+        .position(Math.toIntExact(this.showRepository.nextRequestPosition(show))).build();
   }
 
   /**
@@ -710,18 +725,21 @@ public class GraphQLMutationService {
   private void handlePsaForJukeboxInline(String showSubdomain, Show show, int requestsMadeToday) {
     // Inline PSA handling that doesn't require re-fetching show
     if (requestsMadeToday % show.getPreferences().getPsaFrequency() == 0) {
+      if (Boolean.TRUE.equals(show.getShufflePsas())) {
+        this.enqueueShuffledPsa(showSubdomain, show);
+        return;
+      }
       // Honor the Q1 enabled toggle (review item 7): a PSA soft-disabled via
       // the Special Roles tab must not be injected in unmanaged jukebox mode,
       // matching the managed path's enabled filter. nullsFirst on lastPlayed
       // (review item 14) treats a never-played PSA as highest priority instead
       // of NPEing, and the null-safe order/name tie-break mirrors
       // handlePsaRoundRobin so all PSA pickers order identically.
-      Optional<PsaSequence> nextPsaSequence = show.getPsaSequences().stream()
+      List<PsaSequence> candidates = show.getPsaSequences().stream()
           .filter(psa -> psa != null && !Boolean.FALSE.equals(psa.getEnabled()))
-          .min(Comparator
-              .comparing(PsaSequence::getLastPlayed, Comparator.nullsFirst(Comparator.naturalOrder()))
-              .thenComparing(psa -> psa.getOrder() != null ? psa.getOrder() : Integer.MAX_VALUE)
-              .thenComparing(psa -> psa.getName() != null ? psa.getName() : ""));
+          .filter(psa -> !JukeboxQueuePsaPolicy.selects(show.getJukeboxQueuePsa(), psa.getName()))
+          .toList();
+      Optional<PsaSequence> nextPsaSequence = PsaRotation.nextInManualOrder(candidates, show.getShufflePsas());
       if (nextPsaSequence.isPresent()) {
         Optional<Sequence> sequenceToAdd = show.getSequences().stream()
             .filter(sequence -> StringUtils.equalsIgnoreCase(sequence.getName(), nextPsaSequence.get().getName()))
@@ -732,6 +750,23 @@ public class GraphQLMutationService {
         sequenceToAdd.ifPresent(sequence -> this.saveSequenceRequest(showSubdomain, show, sequence, "PSA"));
       }
     }
+  }
+
+  private void enqueueShuffledPsa(String showSubdomain, Show show) {
+    if (CollectionUtils.isNotEmpty(show.getRequests()) && show.getRequests().stream()
+        .anyMatch(request -> request != null && request.getSequence() != null
+            && PluginQueueHelper.isPsaSequence(show, request.getSequence().getName()))) {
+      return;
+    }
+    PsaShuffleRound previous = show.getPsaShuffleRound();
+    PsaRotation.Selection selection = PsaRotation.shuffle(
+        PsaRotation.playable(show.getPsaSequences(), show.getJukeboxQueuePsa(), show.getSequences()), previous, false);
+    selection.psas().stream().findFirst().ifPresent(psa -> show.getSequences().stream()
+        .filter(Objects::nonNull)
+        .filter(sequence -> StringUtils.equalsIgnoreCase(sequence.getName(), psa.getName()))
+        .findFirst()
+        .ifPresent(sequence -> this.showRepository.enqueueShuffledPsa(showSubdomain, psa.getName(),
+            this.sequenceRequest(show, sequence, "PSA"), previous, selection.round(), LocalDateTime.now())));
   }
 
   private void saveSequenceVote(Show show, Sequence votedSequence, String ipAddress, String viewerId, Boolean isGrouped) {

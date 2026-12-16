@@ -7,6 +7,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.annotation.Transient;
 import org.springframework.data.mongodb.core.mapping.Document;
@@ -87,6 +88,13 @@ public class Show {
     // PSA-v2 Q7 — operator-picked next PSA, fires once at the next sequence
     // boundary (out-of-band from cadence) and then clears. Null = no override.
     private String nextPsaOverride;
+    private Boolean shufflePsas;
+    private PsaShuffleRound psaShuffleRound;
+    private JukeboxQueuePsa jukeboxQueuePsa;
+    private Boolean jukeboxQueuePsaPlayed;
+    @JsonIgnore
+    @ToString.Exclude
+    private String jukeboxQueueRequesterSecret;
 
     // 2FA PRD §6.2 — opt-in TOTP second factor. null = never enrolled
     // (every pre-existing document); only enabled=true changes sign-in.

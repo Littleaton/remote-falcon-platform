@@ -195,7 +195,8 @@ jobs:
   test-e2e:
     needs: detect
     if: ${{ inputs.skip_tests != true && needs.detect.outputs.services != '[]' && needs.detect.outputs.services != '' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
-    runs-on: ubuntu-latest
+    # Playwright 1.59.1 supports Ubuntu 24.04 for browser dependency installation.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5

@@ -11,8 +11,15 @@ import java.util.Map;
 
 @Provider
 public class CustomGraphQLExceptionResolver extends RuntimeException implements GraphQLError {
+  private final String reason;
+
   public CustomGraphQLExceptionResolver(String errorMessage) {
+    this(errorMessage, null);
+  }
+
+  public CustomGraphQLExceptionResolver(String errorMessage, String reason) {
     super(errorMessage);
+    this.reason = reason;
   }
 
   @Override
@@ -20,6 +27,9 @@ public class CustomGraphQLExceptionResolver extends RuntimeException implements 
     Map<String, Object> customAttributes = new LinkedHashMap<>();
 
     customAttributes.put("message", this.getMessage());
+    if (reason != null) {
+      customAttributes.put("reason", reason);
+    }
 
     return customAttributes;
   }

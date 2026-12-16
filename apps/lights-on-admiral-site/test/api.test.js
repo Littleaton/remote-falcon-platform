@@ -3,16 +3,77 @@ import assert from 'node:assert/strict';
 
 import {
   effectiveNightlyLimit,
+  fetchShow,
   hasPlaybackActivity,
   isHeartbeatFresh,
   isNightlyTallyCurrent,
   isShowRunning,
   normalizeErrorCode,
   normalizeShow,
+  requestProgressLabel,
   sequenceAvailabilityReason,
+  submitSong,
   viewerFeatures,
   votesForSong
 } from '../public/api.js';
+
+test('uses a private playback receipt for tracked jukebox requests and reads it with the show', async (t) => {
+  const messages = [];
+  t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    const request = JSON.parse(body);
+    messages.push(request);
+    const data = request.query.includes('addTrackedSequenceToQueue')
+      ? { addTrackedSequenceToQueue: 'private-receipt' }
+      : { getShow: { playback: { request: { phase: 'QUEUED', requestsAhead: 2 }, recentlyPlayed: [] } } };
+    return { ok: true, json: async () => ({ data }) };
+  });
+  const receipt = await submitSong({ showSubdomain: 'lights', songName: 'Carol', mode: 'JUKEBOX', track: true });
+  assert.equal(receipt, 'private-receipt');
+  const show = await fetchShow('lights', { receipt });
+  assert.equal(messages[1].variables.receipt, receipt);
+  assert.equal(requestProgressLabel(show.playback.request), '2 requests ahead');
+  assert.equal(requestProgressLabel({ phase: 'QUEUED', requestsAhead: 0 }), 'Next in queue');
+  assert.equal(requestProgressLabel({ phase: 'SENT' }), 'Sent to the player');
+  assert.equal(requestProgressLabel({ phase: 'PLAYING' }), 'Playing now');
+  assert.equal(requestProgressLabel({ phase: 'UNCONFIRMED' }), 'Playback wasn’t confirmed');
+});
+
+test('distinguishes a song playing now from the generic duplicate-request error', async (t) => {
+  for (const [extensions, expected] of [
+    [{ message: 'SEQUENCE_REQUESTED', reason: 'SEQUENCE_PLAYING' }, 'SEQUENCE_PLAYING'],
+    [{ message: 'SEQUENCE_REQUESTED' }, 'SEQUENCE_REQUESTED']
+  ]) {
+    const fetch = t.mock.method(globalThis, 'fetch', async () => ({
+      ok: true,
+      json: async () => ({ errors: [{ extensions }] })
+    }));
+    try {
+      await assert.rejects(
+        submitSong({ showSubdomain: 'lights', songName: 'Carol', mode: 'JUKEBOX', track: true }),
+        { code: expected }
+      );
+    } finally {
+      fetch.mock.restore();
+    }
+  }
+});
+
+test('keeps the original show query working when the viewer API lacks playback support', async (t) => {
+  const queries = [];
+  t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    const { query } = JSON.parse(body);
+    queries.push(query);
+    const payload = query.includes('playback(')
+      ? { errors: [{ message: "Validation error (FieldUndefined@[getShow/playback]) : Field 'playback' in type 'Show' is undefined" }] }
+      : { data: { getShow: { showName: 'Lights' } } };
+    return { ok: true, json: async () => payload };
+  });
+  const show = await fetchShow('lights');
+  assert.equal(show.showName, 'Lights');
+  assert.equal(queries.length, 2);
+  assert.match(queries[0], /playback\(/);
+  assert.doesNotMatch(queries[1], /playback\(/);
+});
 
 test('normalizeShow filters hidden songs and sorts playlist and queue', () => {
   const show = normalizeShow({

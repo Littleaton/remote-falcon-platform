@@ -111,6 +111,11 @@ export const SIGN_IN = gql`
       requestLeaderSequence
       voteLeaderSequence
       nextPsaOverride
+      shufflePsas
+      jukeboxQueuePsa {
+        sequenceName
+        threshold
+      }
       pages {
         name
         active
@@ -257,6 +262,11 @@ export const VERIFY_MFA = gql`
       requestLeaderSequence
       voteLeaderSequence
       nextPsaOverride
+      shufflePsas
+      jukeboxQueuePsa {
+        sequenceName
+        threshold
+      }
       pages {
         name
         active
@@ -406,6 +416,11 @@ export const GET_SHOW = gql`
       requestLeaderSequence
       voteLeaderSequence
       nextPsaOverride
+      shufflePsas
+      jukeboxQueuePsa {
+        sequenceName
+        threshold
+      }
       pages {
         name
         active
@@ -460,6 +475,11 @@ export const GET_SHOW_DASHBOARD_POLL = gql`
       requestLeaderSequence
       voteLeaderSequence
       nextPsaOverride
+      shufflePsas
+      jukeboxQueuePsa {
+        sequenceName
+        threshold
+      }
       preferences {
         viewerControlEnabled
         viewerPageViewOnly
@@ -570,6 +590,18 @@ export const PSA_EFFECTIVENESS = gql`
         viewersAround
         requestsBefore
         requestsAfter
+      }
+    }
+  }
+`;
+
+export const PSA_PLAYS = gql`
+  query PsaPlays($startDate: Long!, $endDate: Long!, $offset: Int!, $limit: Int!) @api(name: controlPanel) {
+    psaPlays(startDate: $startDate, endDate: $endDate, offset: $offset, limit: $limit) {
+      total
+      plays {
+        name
+        reportedAtMs
       }
     }
   }
@@ -850,6 +882,11 @@ export const GET_SHOW_BY_SHOW_NAME = gql`
       requestLeaderSequence
       voteLeaderSequence
       nextPsaOverride
+      shufflePsas
+      jukeboxQueuePsa {
+        sequenceName
+        threshold
+      }
       pages {
         name
         active
@@ -984,6 +1021,11 @@ export const GET_SHOW_BY_EMAIL = gql`
       requestLeaderSequence
       voteLeaderSequence
       nextPsaOverride
+      shufflePsas
+      jukeboxQueuePsa {
+        sequenceName
+        threshold
+      }
       pages {
         name
         active

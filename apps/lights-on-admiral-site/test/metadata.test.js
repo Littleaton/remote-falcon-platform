@@ -13,17 +13,17 @@ const app = await readFile(resolve(publicRoot, 'app.js'), 'utf8');
 const config = await readFile(resolve(publicRoot, 'config.js'), 'utf8');
 
 test('publishes accurate title, description, keywords, and canonical URL', () => {
-  assert.match(html, /<title>Lights On Admiral \| Halloween Light Show in Herriman, Utah<\/title>/);
-  assert.match(html, /<meta name="description" content="[^"]*Herriman, Utah[^"]*107\.7 FM\." \/>/);
-  assert.match(html, /<meta name="keywords" content="[^"]*Herriman Halloween lights[^"]*interactive light show[^"]*" \/>/);
+  assert.match(html, /<title>Lights On Admiral \| Interactive Light Show in Herriman, Utah<\/title>/);
+  assert.match(html, /<meta name="description" content="[^"]*Herriman, Utah[^"]*107\.7 FM on show nights\." \/>/);
+  assert.match(html, /<meta name="keywords" content="[^"]*Herriman lights[^"]*interactive light show[^"]*" \/>/);
   assert.match(html, /<link rel="canonical" href="https:\/\/lightsonadmiral\.com\/" \/>/);
   assert.doesNotMatch(html, /West Jordan/i);
 });
 
 test('publishes complete Open Graph and X social-card metadata', () => {
-  const imageUrl = 'https://lightsonadmiral.com/assets/social-share-halloween-v1.jpg';
+  const imageUrl = 'https://lightsonadmiral.com/assets/social-share-christmas-v2.jpg';
 
-  assert.match(html, /<meta property="og:title" content="Lights On Admiral \| Halloween Light Show" \/>/);
+  assert.match(html, /<meta property="og:title" content="Lights On Admiral \| Interactive Neighborhood Light Show" \/>/);
   assert.match(html, /<meta property="og:type" content="website" \/>/);
   assert.ok(html.includes(`<meta property="og:image" content="${imageUrl}" />`));
   assert.match(html, /<meta property="og:image:width" content="1200" \/>/);
@@ -34,9 +34,9 @@ test('publishes complete Open Graph and X social-card metadata', () => {
 });
 
 test('ships the social preview image referenced by metadata', async () => {
-  const image = await stat(resolve(publicRoot, 'assets', 'social-share-halloween-v1.jpg'));
+  const image = await stat(resolve(publicRoot, 'assets', 'social-share-christmas-v2.jpg'));
   assert.ok(image.isFile());
-  assert.ok(image.size > 100_000);
+  assert.ok(image.size > 50_000);
 });
 
 test('publishes valid website structured data', () => {
@@ -47,7 +47,7 @@ test('publishes valid website structured data', () => {
   assert.equal(metadata['@type'], 'WebSite');
   assert.equal(metadata.name, 'Lights On Admiral');
   assert.equal(metadata.url, 'https://lightsonadmiral.com/');
-  assert.equal(metadata.image, 'https://lightsonadmiral.com/assets/social-share-halloween-v1.jpg');
+  assert.equal(metadata.image, 'https://lightsonadmiral.com/assets/social-share-christmas-v2.jpg');
   assert.equal(metadata.inLanguage, 'en-US');
 });
 

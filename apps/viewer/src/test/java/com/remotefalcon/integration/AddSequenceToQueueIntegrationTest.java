@@ -4,13 +4,16 @@ import com.remotefalcon.library.enums.LocationCheckMethod;
 import com.remotefalcon.library.models.*;
 import com.remotefalcon.library.quarkus.entity.Show;
 import com.remotefalcon.repository.ShowRepository;
+import com.mongodb.client.MongoClient;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.RestAssured;
 import io.restassured.http.ContentType;
 import jakarta.inject.Inject;
+import org.bson.Document;
 import org.junit.jupiter.api.*;
 
+import java.util.Date;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -31,6 +34,9 @@ class AddSequenceToQueueIntegrationTest {
 
   @Inject
   ShowRepository showRepository;
+
+  @Inject
+  MongoClient mongoClient;
 
   private static final String TEST_SUBDOMAIN = "integration-test-show";
   private static final String TEST_IP = "192.168.1.100";
@@ -56,7 +62,10 @@ class AddSequenceToQueueIntegrationTest {
   void tearDown() {
     // Clean up test data after each test
     showRepository.findByShowSubdomain(TEST_SUBDOMAIN)
-        .ifPresent(show -> showRepository.delete(show));
+        .ifPresent(show -> {
+          mongoClient.getDatabase("remote-falcon").getCollection(SongPlayback.COLLECTION).deleteOne(new Document("_id", show.id));
+          showRepository.delete(show);
+        });
   }
 
   @Test
@@ -112,6 +121,140 @@ class AddSequenceToQueueIntegrationTest {
     Stat.Jukebox jukeboxStat = show.getStats().getJukebox().get(0);
     assertEquals("Jingle Bells", jukeboxStat.getName());
     assertNotNull(jukeboxStat.getDateTime());
+  }
+
+  @Test
+  void jukeboxQueuePsa_recordsDistinctRequesterKeysWithoutReadingTheShowToken() {
+    Show show = showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow();
+    show.setJukeboxQueuePsa(new JukeboxQueuePsa("Busy Car", 3));
+    show.setJukeboxQueueRequesterSecret("test-queue-secret");
+    showRepository.update(show);
+
+    addRequestFrom("Jingle Bells", "192.0.2.1");
+    addRequestFrom("Silent Night", "192.0.2.2");
+
+    List<Request> requests = showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow().getRequests();
+    assertEquals(2, requests.size());
+    assertNotNull(requests.get(0).getQueueRequesterKey());
+    assertNotNull(requests.get(1).getQueueRequesterKey());
+    assertNotEquals(requests.get(0).getQueueRequesterKey(), requests.get(1).getQueueRequesterKey());
+    assertNotEquals(requests.get(0).getViewerRequested(), requests.get(0).getQueueRequesterKey());
+  }
+
+  @Test
+  void tracksOnlyTheRequestWithThePrivateReceiptAndShowsFinishedSongs() {
+    Show initial = showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow();
+    initial.getSequences().forEach(sequence -> {
+      sequence.setActive(true);
+      sequence.setVisible(true);
+      sequence.setVisibilityCount(0);
+      sequence.setIndex(sequence.getOrder());
+    });
+    showRepository.update(initial);
+    addRequestFrom("Silent Night", "192.0.2.1");
+    String receipt = given().contentType(ContentType.JSON).header("CF-Connecting-IP", TEST_IP)
+        .body(buildGraphQLRequest("""
+            mutation { addTrackedSequenceToQueue(showSubdomain: "%s", name: "Jingle Bells") }
+            """.formatted(TEST_SUBDOMAIN)))
+        .post("/graphql").then().statusCode(200).body("errors", nullValue())
+        .extract().path("data.addTrackedSequenceToQueue");
+    assertNotNull(receipt);
+    String query = """
+        query { getShow(showSubdomain: "%s") {
+          playback(receipt: "%s") { request { phase requestsAhead } recentlyPlayed { name displayName } }
+          ordinary: playback { request { phase } }
+        } }
+        """.formatted(TEST_SUBDOMAIN, receipt);
+    given().contentType(ContentType.JSON).body(buildGraphQLRequest(query)).post("/graphql").then().statusCode(200)
+        .body("errors", nullValue())
+        .body("data.getShow.playback.request.phase", equalTo("QUEUED"))
+        .body("data.getShow.playback.request.requestsAhead", equalTo(1))
+        .body("data.getShow.ordinary.request", nullValue());
+
+    Show persisted = showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow();
+    persisted.getRequests().clear();
+    persisted.setPlayingNow("Jingle Bells");
+    showRepository.update(persisted);
+    mongoClient.getDatabase("remote-falcon").getCollection(SongPlayback.COLLECTION).insertOne(new Document("_id", persisted.id)
+        .append("currentSong", "jingle bells")
+        .append("plays", List.of(new Document("name", "Jingle Bells").append("reportedAt", new Date()).append("receipt", receipt),
+            new Document("name", "Silent Night").append("reportedAt", new Date()))));
+
+    given().contentType(ContentType.JSON).body(buildGraphQLRequest(query)).post("/graphql").then().statusCode(200)
+        .body("errors", nullValue())
+        .body("data.getShow.playback.request.phase", equalTo("PLAYING"))
+        .body("data.getShow.playback.recentlyPlayed.name", contains("Silent Night"));
+  }
+
+  @Test
+  void requestDistinguishesPlayingFromWaitingWithoutChangingTheLegacyStatus() {
+    Show show = showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow();
+    show.setPlayingNow("Jingle Bells");
+    showRepository.update(show);
+
+    String mutation = """
+        mutation { addTrackedSequenceToQueue(showSubdomain: "%s", name: "Jingle Bells") }
+        """.formatted(TEST_SUBDOMAIN);
+    given().contentType(ContentType.JSON).header("CF-Connecting-IP", TEST_IP)
+        .body(buildGraphQLRequest(mutation)).post("/graphql").then().statusCode(200)
+        .body("errors[0].extensions.message", equalTo("SEQUENCE_REQUESTED"))
+        .body("errors[0].extensions.reason", equalTo("SEQUENCE_PLAYING"));
+    assertTrue(showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow().getRequests().isEmpty());
+
+    show.setPlayingNow("Silent Night");
+    show.getPreferences().setJukeboxRequestLimit(3);
+    show.getRequests().add(Request.builder().sequence(show.getSequences().getFirst()).position(1).build());
+    showRepository.update(show);
+
+    given().contentType(ContentType.JSON).header("CF-Connecting-IP", TEST_IP)
+        .body(buildGraphQLRequest(mutation)).post("/graphql").then().statusCode(200)
+        .body("errors[0].extensions.message", equalTo("SEQUENCE_REQUESTED"))
+        .body("errors[0].extensions.reason", nullValue());
+    assertEquals(1, showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow().getRequests().size());
+  }
+
+  private void addRequestFrom(String song, String ip) {
+    String mutation = """
+        mutation { addSequenceToQueue(showSubdomain: "%s", name: "%s", latitude: 40.7128, longitude: -74.0060) }
+        """.formatted(TEST_SUBDOMAIN, song);
+    given()
+        .contentType(ContentType.JSON)
+        .header("CF-Connecting-IP", ip)
+        .body(buildGraphQLRequest(mutation))
+        .post("/graphql")
+        .then()
+        .statusCode(200)
+        .body("data.addSequenceToQueue", is(true));
+  }
+
+  @Test
+  void psaShuffle_advancesUnmanagedRotationOnlyWhenAClipIsQueued() {
+    Show show = showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow();
+    show.setShufflePsas(true);
+    show.getPreferences().setPsaEnabled(true);
+    show.getPreferences().setPsaFrequency(1);
+    for (String name : List.of("Santa", "Elf")) {
+      show.getSequences().add(Sequence.builder().name(name).active(true).build());
+      show.getPsaSequences().add(PsaSequence.builder().name(name).enabled(true).build());
+    }
+    showRepository.update(show);
+
+    addRequestFrom("Jingle Bells", "192.0.2.1");
+    Show queued = showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow();
+    String first = queued.getRequests().getLast().getSequence().getName();
+    assertTrue(List.of("Santa", "Elf").contains(first));
+    assertEquals(1, queued.getPsaShuffleRound().getNextIndex());
+
+    addRequestFrom("Silent Night", "192.0.2.2");
+    Show waiting = showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow();
+    assertEquals(queued.getPsaShuffleRound(), waiting.getPsaShuffleRound());
+    waiting.getRequests().clear();
+    showRepository.update(waiting);
+
+    addRequestFrom("Jingle Bells", "192.0.2.3");
+    Show next = showRepository.findByShowSubdomain(TEST_SUBDOMAIN).orElseThrow();
+    assertEquals(first.equals("Santa") ? "Elf" : "Santa", next.getRequests().getLast().getSequence().getName());
+    assertEquals(2, next.getPsaShuffleRound().getNextIndex());
   }
 
   @Test

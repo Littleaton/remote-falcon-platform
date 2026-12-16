@@ -1,6 +1,10 @@
-const SHOW_QUERY = `
-  query LightsOnAdmiralShow($showSubdomain: String!) {
+const showQuery = (includePlayback) => `
+  query LightsOnAdmiralShow($showSubdomain: String!${includePlayback ? ', $receipt: String' : ''}) {
     getShow(showSubdomain: $showSubdomain) {
+      ${includePlayback ? `playback(receipt: $receipt) {
+        recentlyPlayed { name displayName artist }
+        request { phase requestsAhead }
+      }` : ''}
       showName
       showSubdomain
       lastFppHeartbeat
@@ -60,7 +64,7 @@ const SHOW_QUERY = `
   }
 `;
 
-const REQUEST_MUTATION = `
+const requestMutation = (tracked) => `
   mutation AddLightsOnAdmiralRequest(
     $showSubdomain: String!,
     $name: String!,
@@ -69,7 +73,7 @@ const REQUEST_MUTATION = `
     $viewerId: String,
     $locationPermission: String
   ) {
-    addSequenceToQueue(
+    ${tracked ? 'addTrackedSequenceToQueue' : 'addSequenceToQueue'}(
       showSubdomain: $showSubdomain,
       name: $name,
       latitude: $latitude,
@@ -140,10 +144,11 @@ export function normalizeErrorCode(value) {
 }
 
 export class RemoteFalconError extends Error {
-  constructor(code = 'UNEXPECTED_ERROR') {
+  constructor(code = 'UNEXPECTED_ERROR', detail = '') {
     super(code);
     this.name = 'RemoteFalconError';
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -167,18 +172,34 @@ export async function graphQLRequest(query, variables, { signal } = {}) {
   const payload = await response.json();
   if (payload.errors?.length) {
     const first = payload.errors[0];
-    throw new RemoteFalconError(normalizeErrorCode(first.extensions?.message || first.message));
+    const code = normalizeErrorCode(first.extensions?.message || first.message);
+    const isPlaying = code === 'SEQUENCE_REQUESTED' && first.extensions?.reason === 'SEQUENCE_PLAYING';
+    throw new RemoteFalconError(isPlaying ? 'SEQUENCE_PLAYING' : code, first.message);
   }
 
   return payload.data;
 }
 
-export async function fetchShow(showSubdomain, options) {
-  const data = await graphQLRequest(SHOW_QUERY, { showSubdomain }, options);
+let supportsPlayback = true;
+
+export async function fetchShow(showSubdomain, { receipt, ...options } = {}) {
+  if (supportsPlayback) {
+    try {
+      const data = await graphQLRequest(showQuery(true), { showSubdomain, receipt: receipt || undefined }, options);
+      return normalizeShow(data?.getShow);
+    } catch (error) {
+      // A site can be deployed before the viewer API. Other query failures
+      // keep using the normal retry path.
+      if (!(error instanceof RemoteFalconError) || !/\bplayback\b/i.test(error.detail)
+          || !/FieldUndefined|Cannot query field|is undefined/i.test(error.detail)) throw error;
+      supportsPlayback = false;
+    }
+  }
+  const data = await graphQLRequest(showQuery(false), { showSubdomain }, options);
   return normalizeShow(data?.getShow);
 }
 
-export async function submitSong({ showSubdomain, songName, mode, viewerId, coords, locationPermission }) {
+export async function submitSong({ showSubdomain, songName, mode, viewerId, coords, locationPermission, track = false }) {
   const variables = {
     showSubdomain,
     name: songName,
@@ -192,16 +213,29 @@ export async function submitSong({ showSubdomain, songName, mode, viewerId, coor
     return data?.voteForSequence === true;
   }
 
-  const data = await graphQLRequest(REQUEST_MUTATION, {
+  const data = await graphQLRequest(requestMutation(track), {
     ...variables,
     locationPermission: locationPermission || 'unknown'
   });
-  return data?.addSequenceToQueue === true;
+  return track ? data?.addTrackedSequenceToQueue : data?.addSequenceToQueue === true;
 }
 
 export async function fetchVotesRemaining(showSubdomain, viewerId, options) {
   const data = await graphQLRequest(VOTES_REMAINING_QUERY, { showSubdomain, viewerId }, options);
   return Number.isFinite(data?.votesRemaining) ? data.votesRemaining : null;
+}
+
+export function requestProgressLabel(status) {
+  switch (status?.phase) {
+    case 'QUEUED':
+      if (status.requestsAhead === 0) return 'Next in queue';
+      return `${status.requestsAhead} ${status.requestsAhead === 1 ? 'request' : 'requests'} ahead`;
+    case 'SENT': return 'Sent to the player';
+    case 'PLAYING': return 'Playing now';
+    case 'PLAYED': return 'Played';
+    case 'UNCONFIRMED': return 'Playback wasn’t confirmed';
+    default: return 'Waiting for a queue update';
+  }
 }
 
 export async function recordViewerPageView({ showSubdomain, date, viewerId = null, utmSource = null, utmMedium = null }) {

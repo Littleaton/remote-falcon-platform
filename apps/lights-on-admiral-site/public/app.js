@@ -1,4 +1,4 @@
-import { SITE_CONFIG } from './config.js?v=20261201-christmas-setback1';
+import { SITE_CONFIG } from './config.js?v=20261216-show-hours';
 import {
   RemoteFalconError,
   fetchShow,
@@ -6,20 +6,26 @@ import {
   hasPlaybackActivity,
   isShowRunning,
   recordViewerPageView,
+  requestProgressLabel,
   sequenceAvailabilityReason,
   submitSong,
   viewerFeatures,
   voteTimeForSong,
   votesForSong
-} from './api.js?v=20261111-pulsemesh-playback1';
+} from './api.js?v=20261215-playing-message';
 import { choosePerformer } from './performers.js';
-import { localArtworkForSong } from './song-artwork.js?v=20261012-song-art1';
+import { localArtworkForSong } from './song-artwork.js?v=20261027-song-art3';
 import { clampSongIndex, posterTheme } from './song-posters.js?v=20261012-song-deck1';
-import { dateFromPreview, seasonForDate } from './seasons.js?v=20261013-seasons4';
+import { dateFromPreview, seasonForDate } from './seasons.js?v=20261117-late-fall1';
 import { showForSeason } from './song-visibility.js?v=20261201-christmas-songs1';
+
+const REQUEST_STORAGE_KEY = `loa-latest-request:${SITE_CONFIG.showSubdomain}`;
+const REQUEST_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 
 const state = {
   show: null,
+  trackedRequest: readTrackedRequest(),
+  playbackReceiptRead: null,
   query: '',
   loading: true,
   submitting: new Set(),
@@ -55,9 +61,12 @@ const SPRITE_ASSETS = {
 function getSeason(date = new Date()) {
   const params = new URLSearchParams(window.location.search);
   const preview = params.get('season');
-  if (preview && SITE_CONFIG.seasons[preview]) return preview;
+  if (preview && Object.hasOwn(SITE_CONFIG.seasons, preview)) return preview;
   if (SITE_CONFIG.season !== 'auto' && SITE_CONFIG.seasons[SITE_CONFIG.season]) return SITE_CONFIG.season;
-  return seasonForDate(dateFromPreview(params.get('date')) || date);
+  const previewDate = dateFromPreview(params.get('date'));
+  if (previewDate) return seasonForDate(previewDate);
+  const servedSeason = document.documentElement.dataset.season;
+  return Object.hasOwn(SITE_CONFIG.seasons, servedSeason) ? servedSeason : seasonForDate(date);
 }
 
 function applyPerformer() {
@@ -396,6 +405,32 @@ function setMetaContent(selector, content) {
   document.querySelector(selector)?.setAttribute('content', String(content));
 }
 
+function renderAutomaticProgramTracks(tracks = []) {
+  const list = $('#automatic-program-tracks');
+  const items = tracks.map((track, index) => {
+    const item = document.createElement('li');
+    item.className = 'automatic-program-track';
+
+    const number = document.createElement('span');
+    number.className = 'automatic-program-track-number';
+    number.textContent = String(index + 1).padStart(2, '0');
+
+    const copy = document.createElement('div');
+    copy.className = 'automatic-program-track-copy';
+    const title = document.createElement('strong');
+    title.textContent = track.title;
+    const artist = document.createElement('span');
+    artist.textContent = track.artist;
+    copy.append(title, artist);
+
+    item.append(number, copy);
+    return item;
+  });
+
+  list.replaceChildren(...items);
+  list.hidden = items.length === 0;
+}
+
 function applySeasonMetadata(season) {
   const pageTitle = season.pageTitle || `${SITE_CONFIG.showName} | ${season.label}`;
   const socialTitle = season.socialTitle || pageTitle;
@@ -436,8 +471,10 @@ function applySeasonMetadata(season) {
 function applyConfig() {
   const seasonKey = getSeason();
   const season = SITE_CONFIG.seasons[seasonKey];
+  const automaticProgram = season.songExperience === 'automatic';
   const [headlineLead, ...headlineRest] = season.headline.split('. ');
   document.documentElement.dataset.season = seasonKey;
+  document.documentElement.dataset.songExperience = automaticProgram ? 'automatic' : 'interactive';
   $('#season-eyebrow').textContent = season.eyebrow;
   $('#hero-title').innerHTML = headlineRest.length
     ? `${headlineLead}.<br><em>${headlineRest.join('. ')}</em>`
@@ -446,9 +483,27 @@ function applyConfig() {
   $('#season-label').textContent = season.label;
   $('#season-range').textContent = season.dateRange;
   $('#location-label').textContent = SITE_CONFIG.locationLabel;
+  $('#songs-nav-label').textContent = season.songNavLabel || 'Songs';
+  $('#songs-footer-label').textContent = season.songNavLabel || 'Songs';
+  $('#songs-kicker').textContent = season.songKicker || 'Control the show';
+  $('#songs-title').textContent = season.songHeading || 'Choose the next track.';
+  $('#song-instructions').textContent = season.songInstructions || 'When the show is live, tap a song and it joins the light queue.';
+  $('#season-stage-action').href = season.stageActionTarget || '#songs';
+  $('#season-stage-action-label').textContent = season.stageAction || 'Choose a song';
+  $('#automatic-program').hidden = !automaticProgram;
+  $('#song-toolbar').hidden = automaticProgram;
+  $('#song-layout').hidden = automaticProgram;
+  if (automaticProgram) {
+    $('#automatic-program-label').textContent = season.songProgramLabel;
+    $('#automatic-program-title').textContent = season.songProgramTitle;
+    $('#automatic-program-description').textContent = season.songProgramDescription;
+    $('#automatic-program-status').textContent = season.songProgramStatus;
+    renderAutomaticProgramTracks(season.songProgramTracks);
+  }
   applySeasonMetadata(season);
 
   $$('[data-season-mark]').forEach((image) => { image.src = season.mark; });
+  $('#site-icon').href = season.mark;
   $$('[data-season-kicker]').forEach((label) => { label.textContent = season.brandKicker; });
 
   const aboutImage = $('#about-season-image');
@@ -488,6 +543,13 @@ function applyConfig() {
     $('#closed-show-hours').textContent = SITE_CONFIG.showHours.join(' · ');
   }
   $('#status-season-schedule').textContent = season.statusSchedule;
+  if (seasonKey === 'autumn') {
+    $('#status-hours-label').textContent = 'Christmas show hours';
+    $('#visit-hours-label').textContent = 'Christmas show hours';
+    $('#visit-date-label').textContent = 'Christmas show dates';
+    $('#visit-title').textContent = 'Christmas is up next.';
+    $('#closed-sign-note').textContent = season.statusSchedule + '.';
+  }
   if (season.lastNight) {
     $('#last-night').textContent = season.lastNight;
     $('#closed-last-night').textContent = season.lastNight;
@@ -527,7 +589,7 @@ function formatDuration(seconds) {
   return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-function songTitle(song, fallback = '—') {
+function songTitle(song, fallback = 'Not available') {
   return song?.displayName || song?.name || fallback;
 }
 
@@ -602,7 +664,9 @@ function visibleShow() {
 }
 
 function canInteract() {
-  return viewerFeatures(state.show).controlsEnabled && showIsRunning();
+  return document.documentElement.dataset.songExperience !== 'automatic'
+    && viewerFeatures(state.show).controlsEnabled
+    && showIsRunning();
 }
 
 function pulseMeshPlayerUrl() {
@@ -698,7 +762,7 @@ function renderStatus() {
     $('#status-kicker').textContent = 'Show status';
     $('#now-title').textContent = 'The wings are resting';
     $('#now-artist').textContent = 'The lights make more sense with the sound turned on.';
-    $('#next-title').textContent = '—';
+    $('#next-title').textContent = 'Not available';
     setStatusArtwork(null, false);
     return;
   }
@@ -711,8 +775,39 @@ function renderStatus() {
   $('#now-artist').textContent = running
     ? [show.playingNowSequence?.artist, formatDuration(show.playingNowSequence?.duration)].filter(Boolean).join(' · ') || 'Live from Lights On Admiral'
     : 'The lights make more sense with the sound turned on.';
-  $('#next-title').textContent = songTitle(show.playingNextSequence, show.playingNext || show.playingNextFromSchedule || '—');
+  $('#next-title').textContent = songTitle(show.playingNextSequence, show.playingNext || show.playingNextFromSchedule || 'Not available');
   setStatusArtwork(show.playingNowSequence, running);
+}
+
+function renderPlaybackDetails() {
+  const show = visibleShow();
+  const songs = show?.playback?.recentlyPlayed || [];
+  $('#recently-played').hidden = songs.length === 0;
+  $('#recently-played-list').replaceChildren(...songs.map((song) => {
+    const item = document.createElement('li');
+    const title = document.createElement('strong');
+    title.textContent = songTitle(song);
+    item.append(title);
+    if (song.artist) {
+      const artist = document.createElement('span');
+      artist.textContent = song.artist;
+      item.append(artist);
+    }
+    return item;
+  }));
+
+  const tracked = state.trackedRequest;
+  const tracker = $('#request-tracker');
+  tracker.hidden = !tracked || Date.now() - tracked.savedAt > REQUEST_MAX_AGE_MS
+    || document.documentElement.dataset.songExperience === 'automatic';
+  if (tracker.hidden) return;
+
+  const status = state.playbackReceiptRead === tracked.receipt ? state.show?.playback?.request : null;
+  const label = status?.phase === 'PLAYING' && !showIsRunning()
+    ? 'Waiting for a playback update'
+    : requestProgressLabel(status);
+  $('#request-tracker-song').textContent = tracked.title;
+  if ($('#request-tracker-status').textContent !== label) $('#request-tracker-status').textContent = label;
 }
 
 function renderVisitScene(running) {
@@ -727,12 +822,17 @@ function renderVisitScene(running) {
   const season = SITE_CONFIG.seasons[document.documentElement.dataset.season] || SITE_CONFIG.seasons.lights;
   $('#visit-scene-description').textContent = visitRunning
     ? season.visitLiveDescription
-    : 'The Lights On Admiral show is offline. Closed butterfly-wing gates mark the quiet entrance until show hours.';
+    : season.visitClosedDescription || 'The Lights On Admiral show is offline.';
 }
 
 function renderQueue() {
   const panel = $('.queue-panel');
   const layout = $('.song-layout');
+  if (document.documentElement.dataset.songExperience === 'automatic') {
+    panel.hidden = true;
+    layout.classList.add('is-browse-only');
+    return;
+  }
   const show = visibleShow();
   const features = viewerFeatures(show);
   const queue = show?.queue || [];
@@ -834,7 +934,7 @@ function updateSongDeckPosition(songCount = filteredSongs().length) {
 
   $('#song-prev').disabled = state.songIndex <= 0;
   $('#song-next').disabled = songCount === 0 || state.songIndex >= songCount - 1;
-  $('#song-position').textContent = songCount ? `${state.songIndex + 1} / ${songCount}` : '— / —';
+  $('#song-position').textContent = songCount ? `${state.songIndex + 1} / ${songCount}` : '? / ?';
 }
 
 function selectSongIndex(index) {
@@ -908,6 +1008,7 @@ function makeSongPoster(song) {
 
 function renderSongs() {
   const grid = $('#song-grid');
+  if (document.documentElement.dataset.songExperience === 'automatic') return;
   if (state.loading) return;
 
   if (!state.show) {
@@ -1048,6 +1149,10 @@ async function queryLocationPermission() {
 function renderLocationHelp() {
   const help = $('#location-help');
   if (!help) return;
+  if (document.documentElement.dataset.songExperience === 'automatic') {
+    help.hidden = true;
+    return;
+  }
   const isGeo = viewerFeatures(state.show).geoLocation;
   const shouldShow = isGeo && (state.locationHelpNeeded || ['denied', 'unsupported'].includes(state.locationPermission));
   help.hidden = !shouldShow;
@@ -1109,6 +1214,17 @@ async function retryLocation() {
   if (result.coords) showToast('Location is ready. You can request or vote now.');
 }
 
+function readTrackedRequest() {
+  try {
+    const request = JSON.parse(localStorage.getItem(REQUEST_STORAGE_KEY));
+    if (typeof request?.receipt === 'string' && typeof request?.title === 'string'
+        && Date.now() - request.savedAt < REQUEST_MAX_AGE_MS) return request;
+  } catch {
+    // The request can still be followed for this page visit when storage is unavailable.
+  }
+  return null;
+}
+
 async function handleSongSubmit(song) {
   if (!canInteract() || state.submitting.has(song.name)) return;
   const preferences = state.show.preferences || {};
@@ -1130,14 +1246,24 @@ async function handleSongSubmit(song) {
       showToast('We still need your location before Remote Falcon can accept that choice.', true);
       return;
     }
-    await submitSong({
+    const track = preferences.viewerControlMode === 'JUKEBOX' && Boolean(state.show?.playback);
+    const accepted = await submitSong({
       showSubdomain: SITE_CONFIG.showSubdomain,
       songName: song.name,
       mode: preferences.viewerControlMode,
       viewerId: viewerIdForShow(),
       coords: location.coords,
-      locationPermission: location.permission
+      locationPermission: location.permission,
+      track
     });
+    if (!accepted) throw new RemoteFalconError();
+    if (track) {
+      state.trackedRequest = { receipt: accepted, title: songTitle(song), savedAt: Date.now() };
+      try {
+        localStorage.setItem(REQUEST_STORAGE_KEY, JSON.stringify(state.trackedRequest));
+      } catch {}
+      renderPlaybackDetails();
+    }
     showToast(preferences.viewerControlMode === 'VOTING' ? `Vote cast for “${songTitle(song)}”.` : `“${songTitle(song)}” joined the light queue.`);
     if (preferences.viewerControlMode === 'VOTING') await refreshVotesRemaining();
     await refreshShow();
@@ -1162,6 +1288,7 @@ function errorMessage(error) {
     ALREADY_VOTED: 'You already voted for that song.',
     DAILY_VOTE_LIMIT_REACHED: 'You’ve used tonight’s votes. Thanks for helping choose the show.',
     ALREADY_REQUESTED: 'You already have a song waiting in the queue.',
+    SEQUENCE_PLAYING: 'That song is already playing.',
     SEQUENCE_REQUESTED: 'That song is already waiting in the queue.',
     SEQUENCE_UNAVAILABLE: 'That song is resting for now. Pick another favorite.',
     NAUGHTY: '',
@@ -1180,12 +1307,18 @@ function showToast(message, isError = false) {
 
 function render() {
   renderStatus();
+  renderPlaybackDetails();
   renderSongs();
   renderQueue();
   renderLocationHelp();
 }
 
 async function refreshVotesRemaining() {
+  if (document.documentElement.dataset.songExperience === 'automatic') {
+    state.votesRemaining = null;
+    state.votesRemainingLoaded = false;
+    return;
+  }
   const preferences = state.show?.preferences || {};
   if (!viewerFeatures(state.show).voting || (preferences.dailyVoteLimit || 0) <= 0) {
     state.votesRemaining = null;
@@ -1235,22 +1368,26 @@ async function refreshShow() {
   const timeout = setTimeout(() => controller.abort(), 12000);
   try {
     const previousMode = state.show?.preferences?.viewerControlMode;
-    state.show = await fetchShow(SITE_CONFIG.showSubdomain, { signal: controller.signal });
+    const receipt = state.trackedRequest?.receipt;
+    state.show = await fetchShow(SITE_CONFIG.showSubdomain, { signal: controller.signal, receipt });
+    state.playbackReceiptRead = receipt;
     if (previousMode && previousMode !== state.show?.preferences?.viewerControlMode) {
       state.votesRemaining = null;
       state.votesRemainingLoaded = false;
     }
     if (hasPlaybackActivity(state.show)) state.lastPlaybackAt = Date.now();
-    else if (state.show?.preferences?.viewerControlEnabled !== true) state.lastPlaybackAt = 0;
     state.pollDelay = 5000;
     if (!state.votesRemainingLoaded) await refreshVotesRemaining();
     void recordPageViewIfNeeded();
-    if (state.show?.preferences?.locationCheckMethod === 'GEO' && state.locationPermission === 'unknown') {
+    if (document.documentElement.dataset.songExperience !== 'automatic'
+      && state.show?.preferences?.locationCheckMethod === 'GEO'
+      && state.locationPermission === 'unknown') {
       state.locationPermission = await queryLocationPermission();
       state.locationHelpNeeded = state.locationPermission === 'denied';
     }
   } catch (error) {
     state.pollDelay = Math.min(state.pollDelay * 1.8, 60000);
+    state.playbackReceiptRead = null;
     if (!state.show) state.show = null;
   } finally {
     clearTimeout(timeout);
@@ -1336,7 +1473,7 @@ function bindEvents() {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') closeNav();
   });
-  const compactNavMedia = window.matchMedia('(max-width: 700px), (orientation: landscape) and (max-height: 560px) and (max-width: 960px)');
+  const compactNavMedia = window.matchMedia('(max-width: 960px)');
   if (compactNavMedia.addEventListener) compactNavMedia.addEventListener('change', closeNav);
   else compactNavMedia.addListener?.(closeNav);
 

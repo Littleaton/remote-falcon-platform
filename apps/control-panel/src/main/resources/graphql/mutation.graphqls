@@ -59,6 +59,8 @@ type Mutation {
     # at the next sequence boundary. Pass null (or omit) to clear a
     # pending override.
     setNextPsaOverride(name: String): Boolean
+    updateJukeboxQueuePsa(sequenceName: String, threshold: Int!): Boolean
+    updatePsaShuffle(enabled: Boolean!): Boolean
     # #167 — force any active song to play next, stat-neutral (top-priority
     # ownerOverride injection). Null/blank cancels a pending override.
     forceNextSong(name: String): Boolean

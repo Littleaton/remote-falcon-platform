@@ -9,6 +9,7 @@ import {
   Button,
   Chip,
   Divider,
+  FormControlLabel,
   IconButton,
   LinearProgress,
   MenuItem,
@@ -44,7 +45,9 @@ import {
   SET_NEXT_PSA_OVERRIDE,
   SET_REQUEST_LEADER_SEQUENCE,
   SET_VOTE_LEADER_SEQUENCE,
+  UPDATE_JUKEBOX_QUEUE_PSA,
   UPDATE_PSA_ENABLED,
+  UPDATE_PSA_SHUFFLE,
   UPDATE_PSA_SEQUENCES
 } from '../../../../utils/graphql/controlPanel/mutations';
 import { GET_SHOW } from '../../../../utils/graphql/controlPanel/queries';
@@ -76,9 +79,11 @@ const SpecialRoles = () => {
 
   const [updatePsaSequencesMutation] = useMutation(UPDATE_PSA_SEQUENCES);
   const [updatePsaEnabledMutation] = useMutation(UPDATE_PSA_ENABLED);
+  const [updatePsaShuffle] = useMutation(UPDATE_PSA_SHUFFLE);
   const [setNextPsaOverrideMutation] = useMutation(SET_NEXT_PSA_OVERRIDE);
   const [setRequestLeaderSequenceMutation] = useMutation(SET_REQUEST_LEADER_SEQUENCE);
   const [setVoteLeaderSequenceMutation] = useMutation(SET_VOTE_LEADER_SEQUENCE);
+  const [updateJukeboxQueuePsa] = useMutation(UPDATE_JUKEBOX_QUEUE_PSA);
 
   // Refetch the show so the Q7 "Next override" pill clears soon after FPP
   // consumes the override server-side. The plugin path's atomic update in
@@ -97,6 +102,56 @@ const SpecialRoles = () => {
   const requestLeader = show?.requestLeaderSequence || '';
   const voteLeader = show?.voteLeaderSequence || '';
   const nextOverride = show?.nextPsaOverride || '';
+  const shufflePsas = show?.shufflePsas === true;
+  const savedQueuePsa = show?.jukeboxQueuePsa?.sequenceName ?? '';
+  const savedQueueThreshold = show?.jukeboxQueuePsa?.threshold ?? 3;
+  const [queuePsa, setQueuePsa] = useState(savedQueuePsa);
+  const [queueThreshold, setQueueThreshold] = useState(savedQueueThreshold);
+  const queuePsaOptions = psaSequences.filter((psa) => sequences.some((sequence) => sequence.active && sequence.name === psa.name));
+  const queueThresholdNumber = Number(queueThreshold);
+  const validQueueThreshold = Number.isInteger(queueThresholdNumber) && queueThresholdNumber >= 1 && queueThresholdNumber <= 2147483647;
+  const queueSettingsChanged = queuePsa !== savedQueuePsa || queueThresholdNumber !== savedQueueThreshold;
+
+  useEffect(() => {
+    setQueuePsa(savedQueuePsa);
+    setQueueThreshold(savedQueueThreshold);
+  }, [savedQueuePsa, savedQueueThreshold]);
+
+  const handleShuffleChange = async (_event, enabled) => {
+    setBusy(true);
+    try {
+      const { data } = await updatePsaShuffle({
+        context: { headers: { Route: 'Control-Panel' } },
+        variables: { enabled }
+      });
+      if (!data?.updatePsaShuffle) throw new Error('Save failed');
+      dispatch(setShow({ ...showRef.current, shufflePsas: enabled }));
+    } catch {
+      showAlert(dispatch, { message: 'Could not save PSA shuffle', alert: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveQueuePsa = async () => {
+    setBusy(true);
+    try {
+      const sequenceName = queuePsa || null;
+      const threshold = sequenceName ? queueThresholdNumber : 3;
+      const { data } = await updateJukeboxQueuePsa({
+        context: { headers: { Route: 'Control-Panel' } },
+        variables: { sequenceName, threshold }
+      });
+      if (!data?.updateJukeboxQueuePsa) throw new Error('Save failed');
+      dispatch(setShow({ ...showRef.current, jukeboxQueuePsa: sequenceName ? { sequenceName, threshold } : null }));
+      setQueueThreshold(threshold);
+      showAlert(dispatch, { message: 'Jukebox queue PSA saved' });
+    } catch {
+      showAlert(dispatch, { message: 'Could not save the Jukebox queue PSA', alert: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // Poll for the override clearing while one is pending. FPP consumes the
   // override at its next sequence boundary; without polling, the operator
@@ -300,6 +355,10 @@ const SpecialRoles = () => {
                 />
               )}
             </Stack>
+            <FormControlLabel
+              control={<Switch checked={shufflePsas} onChange={handleShuffleChange} disabled={busy} />}
+              label="Shuffle PSA order"
+            />
           </Stack>
         }
         contentSX={{ p: 0 }}
@@ -361,7 +420,7 @@ const SpecialRoles = () => {
                 </TableRow>
               </TableHead>
               <DragDropContext onDragEnd={reorderPsas}>
-                <Droppable droppableId="psa-sequences" isDropDisabled={busy}>
+                <Droppable droppableId="psa-sequences" isDropDisabled={busy || shufflePsas}>
                   {(provided) => (
                     <TableBody {...provided.droppableProps} ref={provided.innerRef}>
                       {psaSequences.map((psa, index) => {
@@ -371,7 +430,7 @@ const SpecialRoles = () => {
                             key={psa.name}
                             draggableId={psa.name}
                             index={index}
-                            isDragDisabled={busy}
+                            isDragDisabled={busy || shufflePsas}
                           >
                             {(dragProvided) => (
                               <TableRow
@@ -380,15 +439,15 @@ const SpecialRoles = () => {
                                 hover
                               >
                                 <TableCell sx={{ width: 28, p: 0, color: 'text.disabled' }}>
-                                  <Tooltip title={busy ? 'Saving…' : 'Drag to reorder'}>
+                                  <Tooltip title={shufflePsas ? 'Shuffle is on' : 'Drag to reorder'}>
                                     <Box
-                                      {...(!busy ? dragProvided.dragHandleProps : {})}
+                                      {...(!busy && !shufflePsas ? dragProvided.dragHandleProps : {})}
                                       sx={{
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
                                         height: '100%',
-                                        cursor: busy ? 'default' : 'grab',
+                                        cursor: busy || shufflePsas ? 'default' : 'grab',
                                         opacity: busy ? 0.3 : 1
                                       }}
                                     >
@@ -473,8 +532,9 @@ const SpecialRoles = () => {
         <Divider />
         <Box sx={{ px: 3, py: 2 }}>
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-            Drag rows to reorder — this sets the order PSAs rotate through during your show. PSAs are
-            not shown on the viewer page.
+            {shufflePsas
+              ? 'Each eligible PSA plays once per round. With two or more, the next round starts with a different PSA.'
+              : 'Drag rows to set the order PSAs rotate through during your show.'}
           </Typography>
           <Typography variant="caption" color="text.secondary">
             Frequency and burst settings live on{' '}
@@ -486,6 +546,54 @@ const SpecialRoles = () => {
               Show Settings <IconChevronRight size={12} style={{ verticalAlign: 'middle' }} /> Safeguards
             </Box>
             .
+          </Typography>
+        </Box>
+        <Divider />
+        <Box sx={{ px: 3, py: 2 }}>
+          <Typography variant="h4" gutterBottom>Jukebox queue PSA</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            Play the selected PSA once when enough distinct requesters have songs waiting. The PSA becomes eligible again when the count falls below the threshold.
+          </Typography>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }}>
+            <TextField
+              select
+              fullWidth
+              size="small"
+              label="Queue announcement"
+              value={queuePsa}
+              onChange={(event) => setQueuePsa(event.target.value)}
+              disabled={busy}
+            >
+              <MenuItem value="">Off</MenuItem>
+              {queuePsa && !queuePsaOptions.some((psa) => psa.name === queuePsa) && (
+                <MenuItem value={queuePsa} disabled>{queuePsa} (unavailable)</MenuItem>
+              )}
+              {queuePsaOptions.map((psa) => <MenuItem key={psa.name} value={psa.name}>{psa.name}</MenuItem>)}
+            </TextField>
+            <TextField
+              type="number"
+              size="small"
+              label="Distinct requesters"
+              value={queueThreshold}
+              onChange={(event) => setQueueThreshold(event.target.value)}
+              inputProps={{ min: 1, step: 1 }}
+              error={Boolean(queuePsa) && !validQueueThreshold}
+              disabled={busy || !queuePsa}
+              sx={{ minWidth: 170 }}
+            />
+            <Button
+              variant="outlined"
+              onClick={saveQueuePsa}
+              disabled={busy || !queueSettingsChanged || Boolean(queuePsa && (
+                !validQueueThreshold || !queuePsaOptions.some((psa) => psa.name === queuePsa)
+              ))}
+              sx={{ whiteSpace: 'nowrap' }}
+            >
+              Save queue PSA
+            </Button>
+          </Stack>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+            Turn on Play PSA and enable the selected announcement to use this trigger. The regular PSA rotation skips it.
           </Typography>
         </Box>
       </MainCard>

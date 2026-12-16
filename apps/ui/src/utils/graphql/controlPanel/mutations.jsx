@@ -179,6 +179,18 @@ export const UPDATE_PSA_ENABLED = gql`
   }
 `;
 
+export const UPDATE_PSA_SHUFFLE = gql`
+  mutation UpdatePsaShuffle($enabled: Boolean!) @api(name: controlPanel) {
+    updatePsaShuffle(enabled: $enabled)
+  }
+`;
+
+export const UPDATE_JUKEBOX_QUEUE_PSA = gql`
+  mutation updateJukeboxQueuePsa($sequenceName: String, $threshold: Int!) @api(name: controlPanel) {
+    updateJukeboxQueuePsa(sequenceName: $sequenceName, threshold: $threshold)
+  }
+`;
+
 export const SET_NEXT_PSA_OVERRIDE = gql`
   mutation ($name: String) @api(name: controlPanel) {
     setNextPsaOverride(name: $name)

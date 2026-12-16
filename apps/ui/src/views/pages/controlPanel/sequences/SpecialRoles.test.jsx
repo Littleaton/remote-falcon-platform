@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { ApolloLink, Observable, execute } from '@apollo/client';
 import { MockedProvider } from '@apollo/client/testing';
+import { MultiAPILink } from '@habx/apollo-multi-endpoint-link';
 import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
@@ -13,7 +15,9 @@ import {
   SET_NEXT_PSA_OVERRIDE,
   SET_REQUEST_LEADER_SEQUENCE,
   SET_VOTE_LEADER_SEQUENCE,
-  UPDATE_PSA_ENABLED
+  UPDATE_JUKEBOX_QUEUE_PSA,
+  UPDATE_PSA_ENABLED,
+  UPDATE_PSA_SHUFFLE
 } from '../../../../utils/graphql/controlPanel/mutations';
 
 // PSA-v2 PR-5 — Special Roles tab tests. The component is the only place
@@ -77,6 +81,64 @@ describe('SpecialRoles tab', () => {
     expect(screen.getByText('Leaders')).toBeInTheDocument();
     expect(screen.getByText(/Request leader sequence/i)).toBeInTheDocument();
     expect(screen.getByText(/Vote leader sequence/i)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['shuffle', UPDATE_PSA_SHUFFLE, { enabled: true }],
+    ['Jukebox queue PSA', UPDATE_JUKEBOX_QUEUE_PSA, { sequenceName: 'Donation PSA', threshold: 3 }]
+  ])('routes the %s save to the control-panel API', (_name, mutation, variables) => {
+    const send = vi.fn(() => new Observable((observer) => observer.complete()));
+    const controlPanel = 'https://control-panel.test/remote-falcon-control-panel';
+    const link = new MultiAPILink({
+      endpoints: { controlPanel },
+      createHttpLink: () => new ApolloLink(send)
+    });
+
+    execute(link, { query: mutation, variables }).subscribe({});
+
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0][0].getContext().uri).toBe(`${controlPanel}/graphql`);
+  });
+
+  it('saves Shuffle PSA order as an opt-in setting', async () => {
+    const user = userEvent.setup();
+    const response = vi.fn(() => ({ data: { updatePsaShuffle: true } }));
+    renderTab({ mocks: [{
+      request: { query: UPDATE_PSA_SHUFFLE, variables: { enabled: true } },
+      result: response
+    }] });
+
+    const toggle = screen.getByRole('checkbox', { name: 'Shuffle PSA order' });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(response).toHaveBeenCalledOnce();
+    expect(screen.getByText(/Each eligible PSA plays once per round/)).toBeInTheDocument();
+  });
+
+  it('defaults the queue trigger to three and saves a changed threshold', async () => {
+    const user = userEvent.setup();
+    const response = vi.fn(() => ({ data: { updateJukeboxQueuePsa: true } }));
+    renderTab({
+      showOverrides: { sequences: [{ name: 'Donation PSA', active: true }] },
+      mocks: [{
+        request: {
+          query: UPDATE_JUKEBOX_QUEUE_PSA,
+          variables: { sequenceName: 'Donation PSA', threshold: 4 }
+        },
+        result: response
+      }]
+    });
+
+    const threshold = screen.getByRole('spinbutton', { name: 'Distinct requesters' });
+    expect(threshold).toHaveValue(3);
+    await user.click(screen.getByRole('combobox', { name: 'Queue announcement' }));
+    await user.click(screen.getByRole('option', { name: 'Donation PSA' }));
+    await user.clear(threshold);
+    await user.type(threshold, '4');
+    await user.click(screen.getByRole('button', { name: 'Save queue PSA' }));
+    await waitFor(() => expect(response).toHaveBeenCalledOnce());
+    expect(store.getState().show.show.jukeboxQueuePsa).toEqual({ sequenceName: 'Donation PSA', threshold: 4 });
   });
 
   it('shows the "Next override" chip when Show.nextPsaOverride is set', () => {

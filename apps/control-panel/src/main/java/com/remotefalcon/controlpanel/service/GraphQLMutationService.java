@@ -17,6 +17,7 @@ import com.remotefalcon.library.enums.StatusResponse;
 import com.remotefalcon.library.enums.ViewerControlMode;
 import com.remotefalcon.library.models.*;
 import com.remotefalcon.library.util.IpMatcher;
+import com.remotefalcon.library.util.JukeboxQueuePsaPolicy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections.CollectionUtils;
@@ -572,6 +573,46 @@ public class GraphQLMutationService {
         throw new RuntimeException(StatusResponse.UNEXPECTED_ERROR.name());
     }
 
+    public Boolean updateJukeboxQueuePsa(String sequenceName, int threshold) {
+        if (threshold < 1) {
+            throw new IllegalArgumentException("At least one distinct requester is required.");
+        }
+        String showToken = authUtil.getTokenDTO().getShowToken();
+        Show show = this.showRepository.findByShowToken(showToken)
+                .orElseThrow(() -> new RuntimeException(StatusResponse.UNEXPECTED_ERROR.name()));
+        Query query = Query.query(Criteria.where("showToken").is(showToken));
+        Update update = new Update();
+        if (StringUtils.isBlank(sequenceName)) {
+            update.unset("jukeboxQueuePsa").unset("jukeboxQueuePsaPlayed");
+        } else {
+            query.addCriteria(Criteria.where("psaSequences.name").is(sequenceName)
+                    .and("sequences").elemMatch(Criteria.where("name").is(sequenceName).and("active").is(true)));
+            JukeboxQueuePsa setting = new JukeboxQueuePsa(sequenceName, threshold);
+            update.set("jukeboxQueuePsa", setting);
+            if (StringUtils.isBlank(show.getJukeboxQueueRequesterSecret())) {
+                query.addCriteria(Criteria.where("jukeboxQueueRequesterSecret").in(null, ""));
+                update.set("jukeboxQueueRequesterSecret", UUID.randomUUID().toString());
+            }
+            if (!JukeboxQueuePsaPolicy.selects(show.getJukeboxQueuePsa(), sequenceName)
+                    || !JukeboxQueuePsaPolicy.thresholdReached(setting, show.getRequests())) {
+                update.unset("jukeboxQueuePsaPlayed");
+            }
+        }
+        if (this.mongoTemplate.updateFirst(query, update, Show.class).getMatchedCount() == 0) {
+            throw new RuntimeException(StatusResponse.INVALID_PSA_NAME.name());
+        }
+        return true;
+    }
+
+    public Boolean updatePsaShuffle(boolean enabled) {
+        Query query = Query.query(Criteria.where("showToken").is(authUtil.getTokenDTO().getShowToken()));
+        Update update = new Update().set("shufflePsas", enabled);
+        if (!enabled) {
+            update.unset("psaShuffleRound");
+        }
+        return this.mongoTemplate.updateFirst(query, update, Show.class).getMatchedCount() == 1;
+    }
+
     public Boolean updatePsaSequences(List<PsaSequence> psaSequences) {
         Optional<Show> show = this.showRepository.findByShowToken(authUtil.getTokenDTO().getShowToken());
         if(show.isPresent()) {
@@ -1007,13 +1048,14 @@ public class GraphQLMutationService {
                 request.setPosition(requestPosition);
                 requestPosition++;
             }
-            if(CollectionUtils.isEmpty(updatedRequests)) {
-                show.get().setPlayingNext("");
-            }else {
-                show.get().setPlayingNext(updatedRequests.get(0).getSequence().getDisplayName());
+            String playingNext = CollectionUtils.isEmpty(updatedRequests)
+                    ? "" : updatedRequests.getFirst().getSequence().getDisplayName();
+            Update update = new Update().set("requests", updatedRequests).set("playingNext", playingNext);
+            if (!JukeboxQueuePsaPolicy.thresholdReached(show.get().getJukeboxQueuePsa(), updatedRequests)) {
+                update.unset("jukeboxQueuePsaPlayed");
             }
-            show.get().setRequests(updatedRequests);
-            this.showRepository.save(show.get());
+            this.mongoTemplate.updateFirst(Query.query(Criteria.where("showToken").is(show.get().getShowToken())),
+                    update, Show.class);
             return true;
         }
         throw new RuntimeException(StatusResponse.UNEXPECTED_ERROR.name());
@@ -1167,6 +1209,7 @@ public class GraphQLMutationService {
         Optional<Show> show = this.showRepository.findByShowToken(authUtil.getTokenDTO().getShowToken());
         if(show.isPresent()) {
             show.get().setRequests(new ArrayList<>());
+            show.get().setJukeboxQueuePsaPlayed(null);
             // The viewer's addSequenceToQueue rejects a sequence matching the
             // persisted playingNext, so a stale value here would keep that
             // sequence unrequestable after the queue is emptied.

@@ -10,17 +10,23 @@ import com.remotefalcon.plugins.api.model.UpdateNextScheduledRequest;
 import com.remotefalcon.plugins.api.model.UpdateWhatsPlayingRequest;
 import com.remotefalcon.plugins.api.model.ViewerControlRequest;
 import com.remotefalcon.plugins.api.model.PluginVersion;
+import com.remotefalcon.plugins.api.repository.PsaPlayHistoryRepository;
 import com.remotefalcon.plugins.api.repository.ShowRepository;
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.model.Filters;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.RestAssured;
 import io.restassured.http.ContentType;
 import jakarta.inject.Inject;
+import org.bson.Document;
 import org.junit.jupiter.api.*;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.*;
@@ -38,6 +44,12 @@ class PluginControllerIntegrationTest {
 
   @Inject
   ShowRepository showRepository;
+
+  @Inject
+  PsaPlayHistoryRepository psaPlayHistoryRepository;
+
+  @Inject
+  MongoClient mongoClient;
 
   private static final String TEST_SHOW_TOKEN = "integration-test-token";
   private static final String BASE_PATH = "/remote-falcon-plugins-api";
@@ -62,7 +74,11 @@ class PluginControllerIntegrationTest {
   void tearDown() {
     // Clean up test data after each test
     showRepository.findByShowToken(TEST_SHOW_TOKEN)
-        .ifPresent(show -> showRepository.delete(show));
+        .ifPresent(show -> {
+          psaPlayHistoryRepository.collection().deleteOne(Filters.eq("_id", show.id));
+          mongoClient.getDatabase("remote-falcon").getCollection(SongPlayback.COLLECTION).deleteOne(Filters.eq("_id", show.id));
+          showRepository.delete(show);
+        });
   }
 
   @Test
@@ -106,6 +122,161 @@ class PluginControllerIntegrationTest {
         .statusCode(200)
         .body("nextPlaylist", nullValue())
         .body("playlistIndex", equalTo(-1));
+  }
+
+  @Test
+  void jukeboxQueuePsa_countsDistinctWaitingRequestersAndRearmsAfterDequeue() {
+    Show show = showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow();
+    Sequence song = show.getSequences().getFirst();
+    Sequence busyCar = Sequence.builder().name("Busy Car").index(30).active(true).visibilityCount(0).build();
+    show.getSequences().add(busyCar);
+    show.getPsaSequences().add(PsaSequence.builder().name(busyCar.getName()).enabled(true).build());
+    show.setJukeboxQueuePsa(new JukeboxQueuePsa(busyCar.getName(), null));
+    show.getPreferences().setPsaEnabled(true);
+    show.setPlayingNow(song.getName());
+    show.getRequests().addAll(List.of(
+        viewerRequest(song, 1, "a"),
+        viewerRequest(song, 2, "a"),
+        viewerRequest(song, 3, "b")));
+    showRepository.update(show);
+
+    assertNextJukeboxItem(song.getName());
+    show = showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow();
+    show.getRequests().addAll(List.of(viewerRequest(song, 4, "c"), viewerRequest(song, 5, "d")));
+    showRepository.update(show);
+    given()
+        .header("showtoken", TEST_SHOW_TOKEN)
+        .contentType(ContentType.JSON)
+        .body(UpdateWhatsPlayingRequest.builder().playlist(song.getName()).build())
+        .when()
+        .post("/updateWhatsPlaying")
+        .then()
+        .statusCode(200);
+
+    assertNextJukeboxItem(busyCar.getName());
+    show = showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow();
+    assertEquals(List.of(2, 3, 4, 5), show.getRequests().stream().map(Request::getPosition).toList());
+    assertTrue(show.getRequests().stream().allMatch(request -> request.getViewerRequested() == null));
+    assertTrue(show.getJukeboxQueuePsaPlayed());
+
+    assertNextJukeboxItem(song.getName());
+    assertTrue(showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow().getJukeboxQueuePsaPlayed());
+    assertNextJukeboxItem(song.getName());
+    show = showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow();
+    assertFalse(show.getJukeboxQueuePsaPlayed());
+
+    show.getRequests().add(viewerRequest(song, 6, "e"));
+    showRepository.update(show);
+    assertNextJukeboxItem(busyCar.getName());
+  }
+
+  private Request viewerRequest(Sequence song, int position, String key) {
+    return Request.builder().sequence(song).position(position).queueRequesterKey(key)
+        .viewerRequested("192.0.2.1").ownerRequested(false).build();
+  }
+
+  @Test
+  void psaShuffle_persistsTwoManagedRoundsThroughPlayback() {
+    Show show = showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow();
+    show.setShufflePsas(true);
+    show.getPreferences().setPsaEnabled(true);
+    show.getPreferences().setManagePsa(true);
+    show.getPreferences().setPsaFrequency(1);
+    List<String> names = List.of("Santa", "Elf", "Reindeer");
+    for (int index = 0; index < names.size(); index++) {
+      String name = names.get(index);
+      show.getSequences().add(Sequence.builder().name(name).index(30 + index).active(true).visibilityCount(0).build());
+      show.getPsaSequences().add(PsaSequence.builder().name(name).order(index).enabled(true).build());
+    }
+    showRepository.update(show);
+
+    List<String> played = new ArrayList<>();
+    for (int pick = 0; pick < 6; pick++) {
+      reportPlaylist("Test Song 1");
+      String psa = given().header("showtoken", TEST_SHOW_TOKEN).get("/nextPlaylistInQueue")
+          .then().statusCode(200).extract().path("nextPlaylist");
+      assertTrue(names.contains(psa));
+      reportPlaylist(psa);
+      played.add(psa);
+    }
+    assertEquals(Set.copyOf(names), Set.copyOf(played.subList(0, 3)));
+    assertEquals(Set.copyOf(names), Set.copyOf(played.subList(3, 6)));
+    assertNotEquals(played.get(2), played.get(3));
+    assertNotEquals(played.subList(0, 3), played.subList(3, 6));
+  }
+
+  @Test
+  void psaHistory_recordsFppReportsWithoutCountingQueueingOrDuplicateReports() {
+    Show show = showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow();
+    String psa = "Test Song 2";
+    show.getPsaSequences().add(PsaSequence.builder().name(psa).enabled(true).build());
+    show.setNextPsaOverride(psa);
+    showRepository.update(show);
+
+    reportPlaylist("Test Song 1");
+    assertNextJukeboxItem(psa);
+    assertNull(psaPlayHistoryRepository.collection().find(Filters.eq("_id", show.id)).first());
+
+    Instant before = Instant.now().minusSeconds(1);
+    reportPlaylist(psa);
+    reportPlaylist("test song 2");
+    reportPlaylist("Test Song 1");
+    reportPlaylist(psa);
+    Instant after = Instant.now().plusSeconds(1);
+
+    Document history = psaPlayHistoryRepository.collection().find(Filters.eq("_id", show.id)).first();
+    assertNotNull(history);
+    List<Document> plays = history.getList("plays", Document.class);
+    assertEquals(List.of(psa, psa), plays.stream().map(play -> play.getString("name")).toList());
+    assertTrue(plays.stream().allMatch(play -> play.getDate("reportedAt").toInstant().isAfter(before)
+        && play.getDate("reportedAt").toInstant().isBefore(after)));
+    assertFalse(plays.getFirst().getDate("reportedAt").before(plays.getLast().getDate("reportedAt")));
+  }
+
+  @Test
+  void songPlayback_tracksHandoffUntilFppReportsTheRequestedSong() {
+    Show show = showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow();
+    String receipt = "private-receipt";
+    show.getRequests().add(Request.builder().position(1).sequence(show.getSequences().get(1)).playbackReceipt(receipt).build());
+    show.getPsaSequences().add(PsaSequence.builder().name("Santa interlude").enabled(true).build());
+    showRepository.update(show);
+
+    reportPlaylist("Test Song 1");
+    assertNextJukeboxItem("Test Song 2");
+    var history = mongoClient.getDatabase("remote-falcon").getCollection(SongPlayback.COLLECTION);
+    Document state = history.find(Filters.eq("_id", show.id)).first();
+    assertNotNull(state);
+    assertEquals(receipt, state.get("handoff", Document.class).getString("receipt"));
+    assertEquals(1, state.getList("plays", Document.class).size());
+
+    reportPlaylist("test song 1");
+    reportPlaylist("Santa interlude");
+    reportPlaylist("Test Song 2");
+    reportPlaylist("test song 2");
+
+    state = history.find(Filters.eq("_id", show.id)).first();
+    assertNotNull(state);
+    assertNull(state.get("handoff"));
+    List<Document> plays = state.getList("plays", Document.class);
+    assertEquals(List.of("Test Song 2", "Test Song 1"), plays.stream().map(play -> play.getString("name")).toList());
+    assertEquals(receipt, plays.getFirst().getString("receipt"));
+    assertEquals("", plays.getLast().getString("receipt"));
+  }
+
+  private void reportPlaylist(String name) {
+    given().header("showtoken", TEST_SHOW_TOKEN).contentType(ContentType.JSON)
+        .body(UpdateWhatsPlayingRequest.builder().playlist(name).build())
+        .post("/updateWhatsPlaying").then().statusCode(200);
+  }
+
+  private void assertNextJukeboxItem(String expected) {
+    given()
+        .header("showtoken", TEST_SHOW_TOKEN)
+        .when()
+        .get("/nextPlaylistInQueue")
+        .then()
+        .statusCode(200)
+        .body("nextPlaylist", equalTo(expected));
   }
 
   @Test
