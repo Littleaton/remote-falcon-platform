@@ -12,6 +12,7 @@ import com.remotefalcon.plugins.api.model.ViewerControlRequest;
 import com.remotefalcon.plugins.api.model.PluginVersion;
 import com.remotefalcon.plugins.api.repository.PsaPlayHistoryRepository;
 import com.remotefalcon.plugins.api.repository.ShowRepository;
+import com.mongodb.client.MongoClient;
 import com.mongodb.client.model.Filters;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
@@ -47,6 +48,9 @@ class PluginControllerIntegrationTest {
   @Inject
   PsaPlayHistoryRepository psaPlayHistoryRepository;
 
+  @Inject
+  MongoClient mongoClient;
+
   private static final String TEST_SHOW_TOKEN = "integration-test-token";
   private static final String BASE_PATH = "/remote-falcon-plugins-api";
 
@@ -72,6 +76,7 @@ class PluginControllerIntegrationTest {
     showRepository.findByShowToken(TEST_SHOW_TOKEN)
         .ifPresent(show -> {
           psaPlayHistoryRepository.collection().deleteOne(Filters.eq("_id", show.id));
+          mongoClient.getDatabase("remote-falcon").getCollection(SongPlayback.COLLECTION).deleteOne(Filters.eq("_id", show.id));
           showRepository.delete(show);
         });
   }
@@ -226,6 +231,36 @@ class PluginControllerIntegrationTest {
     assertTrue(plays.stream().allMatch(play -> play.getDate("reportedAt").toInstant().isAfter(before)
         && play.getDate("reportedAt").toInstant().isBefore(after)));
     assertFalse(plays.getFirst().getDate("reportedAt").before(plays.getLast().getDate("reportedAt")));
+  }
+
+  @Test
+  void songPlayback_tracksHandoffUntilFppReportsTheRequestedSong() {
+    Show show = showRepository.findByShowToken(TEST_SHOW_TOKEN).orElseThrow();
+    String receipt = "private-receipt";
+    show.getRequests().add(Request.builder().position(1).sequence(show.getSequences().get(1)).playbackReceipt(receipt).build());
+    show.getPsaSequences().add(PsaSequence.builder().name("Santa interlude").enabled(true).build());
+    showRepository.update(show);
+
+    reportPlaylist("Test Song 1");
+    assertNextJukeboxItem("Test Song 2");
+    var history = mongoClient.getDatabase("remote-falcon").getCollection(SongPlayback.COLLECTION);
+    Document state = history.find(Filters.eq("_id", show.id)).first();
+    assertNotNull(state);
+    assertEquals(receipt, state.get("handoff", Document.class).getString("receipt"));
+    assertEquals(1, state.getList("plays", Document.class).size());
+
+    reportPlaylist("test song 1");
+    reportPlaylist("Santa interlude");
+    reportPlaylist("Test Song 2");
+    reportPlaylist("test song 2");
+
+    state = history.find(Filters.eq("_id", show.id)).first();
+    assertNotNull(state);
+    assertNull(state.get("handoff"));
+    List<Document> plays = state.getList("plays", Document.class);
+    assertEquals(List.of("Test Song 2", "Test Song 1"), plays.stream().map(play -> play.getString("name")).toList());
+    assertEquals(receipt, plays.getFirst().getString("receipt"));
+    assertEquals("", plays.getLast().getString("receipt"));
   }
 
   private void reportPlaylist(String name) {

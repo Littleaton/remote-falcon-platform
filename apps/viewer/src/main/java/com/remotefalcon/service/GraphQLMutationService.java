@@ -166,6 +166,11 @@ public class GraphQLMutationService {
 
   public Boolean addSequenceToQueue(String showSubdomain, String name, Float latitude, Float longitude, String viewerId,
       String locationPermission) {
+    return addSequenceToQueue(showSubdomain, name, latitude, longitude, viewerId, locationPermission, null);
+  }
+
+  public Boolean addSequenceToQueue(String showSubdomain, String name, Float latitude, Float longitude, String viewerId,
+      String locationPermission, String playbackReceipt) {
     // Use optimized query that excludes large stats but keeps fields needed for validation
     Optional<Show> show = this.showRepository.findByShowSubdomainForMutations(showSubdomain);
     if (show.isPresent()) {
@@ -218,6 +223,7 @@ public class GraphQLMutationService {
             .viewerRequested(StringUtils.isEmpty(clientIp) ? "" : clientIp)
             .queueRequesterKey(PluginQueueHelper.isSongLike(existingShow, requestedSequence.get().getName())
                 ? requesterKey : null)
+            .playbackReceipt(playbackReceipt)
             .position(Math.toIntExact(leaderSequence.isPresent() ? nextPosition + 1 : nextPosition))
             .build();
         // #175 — the stats-excluded list is documented as covering requests
@@ -317,6 +323,7 @@ public class GraphQLMutationService {
                 .viewerRequested(StringUtils.isEmpty(clientIp) ? "" : clientIp)
                 .queueRequesterKey(PluginQueueHelper.isSongLike(existingShow, sequencesInGroup.get(i).getName())
                     ? requesterKey : null)
+                .playbackReceipt(i == 0 ? playbackReceipt : null)
                 .position(Math.toIntExact(startPosition + i))
                 .build();
             requests.add(request);
@@ -595,7 +602,7 @@ public class GraphQLMutationService {
   private void checkIfSequenceRequested(Show show, Sequence requestedSequence) {
     if (this.isRequestedSequencePlayingNow(show, requestedSequence)) {
       this.logRejectedRequest(show.getShowSubdomain(), requestedSequence.getName(), null, StatusResponse.SEQUENCE_REQUESTED.name());
-      throw new CustomGraphQLExceptionResolver(StatusResponse.SEQUENCE_REQUESTED.name());
+      throw new CustomGraphQLExceptionResolver(StatusResponse.SEQUENCE_REQUESTED.name(), "SEQUENCE_PLAYING");
     }
     if (this.isRequestedSequencePlayingNext(show, requestedSequence)) {
       this.logRejectedRequest(show.getShowSubdomain(), requestedSequence.getName(), null, StatusResponse.SEQUENCE_REQUESTED.name());

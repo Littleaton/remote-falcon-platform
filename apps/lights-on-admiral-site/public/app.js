@@ -6,20 +6,26 @@ import {
   hasPlaybackActivity,
   isShowRunning,
   recordViewerPageView,
+  requestProgressLabel,
   sequenceAvailabilityReason,
   submitSong,
   viewerFeatures,
   voteTimeForSong,
   votesForSong
-} from './api.js?v=20261111-pulsemesh-playback1';
+} from './api.js?v=20261215-playing-message';
 import { choosePerformer } from './performers.js';
 import { localArtworkForSong } from './song-artwork.js?v=20261012-song-art1';
 import { clampSongIndex, posterTheme } from './song-posters.js?v=20261012-song-deck1';
 import { dateFromPreview, seasonForDate } from './seasons.js?v=20261013-seasons4';
 import { showForSeason } from './song-visibility.js?v=20261201-christmas-songs1';
 
+const REQUEST_STORAGE_KEY = `loa-latest-request:${SITE_CONFIG.showSubdomain}`;
+const REQUEST_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
 const state = {
   show: null,
+  trackedRequest: readTrackedRequest(),
+  playbackReceiptRead: null,
   query: '',
   loading: true,
   submitting: new Set(),
@@ -715,6 +721,36 @@ function renderStatus() {
   setStatusArtwork(show.playingNowSequence, running);
 }
 
+function renderPlaybackDetails() {
+  const show = visibleShow();
+  const songs = show?.playback?.recentlyPlayed || [];
+  $('#recently-played').hidden = songs.length === 0;
+  $('#recently-played-list').replaceChildren(...songs.map((song) => {
+    const item = document.createElement('li');
+    const title = document.createElement('strong');
+    title.textContent = songTitle(song);
+    item.append(title);
+    if (song.artist) {
+      const artist = document.createElement('span');
+      artist.textContent = song.artist;
+      item.append(artist);
+    }
+    return item;
+  }));
+
+  const tracked = state.trackedRequest;
+  const tracker = $('#request-tracker');
+  tracker.hidden = !tracked || Date.now() - tracked.savedAt > REQUEST_MAX_AGE_MS;
+  if (tracker.hidden) return;
+
+  const status = state.playbackReceiptRead === tracked.receipt ? state.show?.playback?.request : null;
+  const label = status?.phase === 'PLAYING' && !showIsRunning()
+    ? 'Waiting for a playback update'
+    : requestProgressLabel(status);
+  $('#request-tracker-song').textContent = tracked.title;
+  if ($('#request-tracker-status').textContent !== label) $('#request-tracker-status').textContent = label;
+}
+
 function renderVisitScene(running) {
   const scene = $('#visit-night');
   if (!scene) return;
@@ -1109,6 +1145,17 @@ async function retryLocation() {
   if (result.coords) showToast('Location is ready. You can request or vote now.');
 }
 
+function readTrackedRequest() {
+  try {
+    const request = JSON.parse(localStorage.getItem(REQUEST_STORAGE_KEY));
+    if (typeof request?.receipt === 'string' && typeof request?.title === 'string'
+        && Date.now() - request.savedAt < REQUEST_MAX_AGE_MS) return request;
+  } catch {
+    // The request can still be followed for this page visit when storage is unavailable.
+  }
+  return null;
+}
+
 async function handleSongSubmit(song) {
   if (!canInteract() || state.submitting.has(song.name)) return;
   const preferences = state.show.preferences || {};
@@ -1130,14 +1177,24 @@ async function handleSongSubmit(song) {
       showToast('We still need your location before Remote Falcon can accept that choice.', true);
       return;
     }
-    await submitSong({
+    const track = preferences.viewerControlMode === 'JUKEBOX' && Boolean(state.show?.playback);
+    const accepted = await submitSong({
       showSubdomain: SITE_CONFIG.showSubdomain,
       songName: song.name,
       mode: preferences.viewerControlMode,
       viewerId: viewerIdForShow(),
       coords: location.coords,
-      locationPermission: location.permission
+      locationPermission: location.permission,
+      track
     });
+    if (!accepted) throw new RemoteFalconError();
+    if (track) {
+      state.trackedRequest = { receipt: accepted, title: songTitle(song), savedAt: Date.now() };
+      try {
+        localStorage.setItem(REQUEST_STORAGE_KEY, JSON.stringify(state.trackedRequest));
+      } catch {}
+      renderPlaybackDetails();
+    }
     showToast(preferences.viewerControlMode === 'VOTING' ? `Vote cast for “${songTitle(song)}”.` : `“${songTitle(song)}” joined the light queue.`);
     if (preferences.viewerControlMode === 'VOTING') await refreshVotesRemaining();
     await refreshShow();
@@ -1162,6 +1219,7 @@ function errorMessage(error) {
     ALREADY_VOTED: 'You already voted for that song.',
     DAILY_VOTE_LIMIT_REACHED: 'You’ve used tonight’s votes. Thanks for helping choose the show.',
     ALREADY_REQUESTED: 'You already have a song waiting in the queue.',
+    SEQUENCE_PLAYING: 'That song is already playing.',
     SEQUENCE_REQUESTED: 'That song is already waiting in the queue.',
     SEQUENCE_UNAVAILABLE: 'That song is resting for now. Pick another favorite.',
     NAUGHTY: '',
@@ -1180,6 +1238,7 @@ function showToast(message, isError = false) {
 
 function render() {
   renderStatus();
+  renderPlaybackDetails();
   renderSongs();
   renderQueue();
   renderLocationHelp();
@@ -1235,7 +1294,9 @@ async function refreshShow() {
   const timeout = setTimeout(() => controller.abort(), 12000);
   try {
     const previousMode = state.show?.preferences?.viewerControlMode;
-    state.show = await fetchShow(SITE_CONFIG.showSubdomain, { signal: controller.signal });
+    const receipt = state.trackedRequest?.receipt;
+    state.show = await fetchShow(SITE_CONFIG.showSubdomain, { signal: controller.signal, receipt });
+    state.playbackReceiptRead = receipt;
     if (previousMode && previousMode !== state.show?.preferences?.viewerControlMode) {
       state.votesRemaining = null;
       state.votesRemainingLoaded = false;
@@ -1251,6 +1312,7 @@ async function refreshShow() {
     }
   } catch (error) {
     state.pollDelay = Math.min(state.pollDelay * 1.8, 60000);
+    state.playbackReceiptRead = null;
     if (!state.show) state.show = null;
   } finally {
     clearTimeout(timeout);

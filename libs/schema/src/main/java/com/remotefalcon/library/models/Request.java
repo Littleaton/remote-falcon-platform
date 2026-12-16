@@ -23,4 +23,8 @@ public class Request {
     @JsonIgnore
     @ToString.Exclude
     private String queueRequesterKey;
+    @Ignore
+    @JsonIgnore
+    @ToString.Exclude
+    private String playbackReceipt;
 }

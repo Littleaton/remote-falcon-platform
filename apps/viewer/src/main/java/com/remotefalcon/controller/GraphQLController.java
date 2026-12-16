@@ -1,14 +1,17 @@
 package com.remotefalcon.controller;
 
 import com.remotefalcon.library.quarkus.entity.Show;
+import com.remotefalcon.response.ViewerPlayback;
 import com.remotefalcon.service.GraphQLMutationService;
 import com.remotefalcon.service.GraphQLQueryService;
+import com.remotefalcon.service.ViewerPlaybackService;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import lombok.extern.jbosslog.JBossLog;
 import org.eclipse.microprofile.graphql.*;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @JBossLog
 @GraphQLApi
@@ -19,6 +22,9 @@ public class GraphQLController {
 
   @Inject
   GraphQLMutationService graphQLMutationService;
+
+  @Inject
+  ViewerPlaybackService viewerPlaybackService;
 
   /********
    * Mutations
@@ -66,6 +72,17 @@ public class GraphQLController {
   }
 
   @Mutation
+  @Description("Add a jukebox request and return its private playback receipt")
+  public String addTrackedSequenceToQueue(String showSubdomain, String name, Double latitude, Double longitude,
+      @DefaultValue("") String viewerId, @DefaultValue("") String locationPermission) {
+    String receipt = UUID.randomUUID().toString();
+    return Boolean.TRUE.equals(graphQLMutationService.addSequenceToQueue(showSubdomain, name,
+        latitude != null ? latitude.floatValue() : null,
+        longitude != null ? longitude.floatValue() : null,
+        emptyToNull(viewerId), emptyToNull(locationPermission), receipt)) ? receipt : null;
+  }
+
+  @Mutation
   @Name("voteForSequence")
   @Description("Vote For Sequence")
   public Boolean voteForSequence(String showSubdomain, String name, Double latitude, Double longitude, @DefaultValue("") String viewerId) {
@@ -83,6 +100,10 @@ public class GraphQLController {
   @Description("Get Show")
   public Show getShow(String showSubdomain) {
     return this.graphQLQueryService.getShow(showSubdomain);
+  }
+
+  public ViewerPlayback playback(@Source Show show, @DefaultValue("") String receipt) {
+    return viewerPlaybackService.forViewer(show, emptyToNull(receipt));
   }
 
   @Query

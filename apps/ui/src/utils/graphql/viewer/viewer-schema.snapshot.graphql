@@ -43,6 +43,8 @@ type Jukebox {
 type Mutation {
   "Add Sequence To Queue"
   addSequenceToQueue(latitude: Float, locationPermission: String = "", longitude: Float, name: String, showSubdomain: String, viewerId: String = ""): Boolean
+  "Add a jukebox request and return its private playback receipt"
+  addTrackedSequenceToQueue(latitude: Float, locationPermission: String = "", longitude: Float, name: String, showSubdomain: String, viewerId: String = ""): String
   "Insert Viewer Page Stats"
   insertViewerPageStats(
     "ISO-8601"
@@ -167,6 +169,11 @@ type Request {
   viewerRequested: String
 }
 
+type RequestStatus {
+  phase: Phase
+  requestsAhead: Int
+}
+
 type Sequence {
   active: Boolean
   artist: String
@@ -213,6 +220,7 @@ type Show {
   "ISO-8601"
   passwordResetExpiry: DateTime
   passwordResetLink: String
+  playback(receipt: String = ""): ViewerPlayback
   playingNext: String
   playingNextFromSchedule: String
   playingNextSequence: Sequence
@@ -243,6 +251,12 @@ type ShowNotification {
   deleted: Boolean
   notification: NotificationModel
   read: Boolean
+}
+
+type Song {
+  artist: String
+  displayName: String
+  name: String
 }
 
 type Stat {
@@ -277,6 +291,11 @@ type ViewerPage {
   pageId: String
   "ISO-8601"
   updatedAt: DateTime
+}
+
+type ViewerPlayback {
+  recentlyPlayed: [Song]
+  request: RequestStatus
 }
 
 type ViewerSession {
@@ -327,6 +346,14 @@ enum NotificationType {
   ADMIN
   FPP_HEALTH
   USER
+}
+
+enum Phase {
+  PLAYED
+  PLAYING
+  QUEUED
+  SENT
+  UNCONFIRMED
 }
 
 enum ShowRole {

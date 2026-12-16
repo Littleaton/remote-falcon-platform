@@ -32,8 +32,8 @@
     <link rel="icon" href="./assets/favicon.svg?v=20261009-halloween-header1" type="image/svg+xml" />
     <link rel="preload" href="./assets/admiral-conductor-body-hinged-v2.png?v=20261010-conductor-hinge2" as="image" />
     <link rel="preload" href="./assets/admiral-conductor-baton-arm-v1.png?v=20261010-conductor-hinge2" as="image" />
-    <link rel="stylesheet" href="./styles.css?v=20261201-christmas-closer1" />
     <title>Lights On Admiral | Halloween Light Show in Herriman, Utah</title>
+    <link rel="stylesheet" href="./styles.css?v=20261215-playback" />
     <script type="application/ld+json" id="site-structured-data">
       {
         "@context": "https://schema.org",
@@ -100,6 +100,10 @@
         <a href="#about">
           <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20 7v5.2c0 4.5-3.2 7.1-8 8.8-4.8-1.7-8-4.3-8-8.8V7Z"/><circle cx="12" cy="9" r="1"/><path d="M12 12v5"/></svg>
           <span>About</span>
+        </a>
+        <a href="https://maps.app.goo.gl/cHAXtNyCYNu7HV3X6?g_st=ic" target="_blank" rel="noreferrer">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.5-3A7.5 7.5 0 1 1 20 11.5Z"/><path d="M9 10h7m-7 4h5"/></svg>
+          <span>Leave feedback</span><span class="nav-external" aria-hidden="true">↗</span>
         </a>
         <a class="nav-youtube" data-youtube href="#">
           <svg class="nav-icon nav-icon-youtube" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.3 6.2a2.8 2.8 0 0 0-2-2C17.5 3.7 12 3.7 12 3.7s-5.5 0-7.3.5a2.8 2.8 0 0 0-2 2A29 29 0 0 0 2.2 12a29 29 0 0 0 .5 5.8 2.8 2.8 0 0 0 2 2c1.8.5 7.3.5 7.3.5s5.5 0 7.3-.5a2.8 2.8 0 0 0 2-2 29 29 0 0 0 .5-5.8 29 29 0 0 0-.5-5.8ZM10 15.6V8.4l6.2 3.6-6.2 3.6Z"/></svg>
@@ -226,6 +230,10 @@
           </div>
           <div class="signal-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
         </div>
+        <section class="recently-played" aria-labelledby="recently-played-title" id="recently-played" hidden>
+          <h3 id="recently-played-title">Recently Played</h3>
+          <ol id="recently-played-list"></ol>
+        </section>
       </section>
 
       <section class="visit-section" id="visit" aria-labelledby="visit-title">
@@ -430,6 +438,11 @@
           <button class="button" id="location-retry" type="button">Enable location</button>
         </div>
 
+        <section class="request-tracker" aria-labelledby="request-tracker-title" id="request-tracker" hidden>
+          <h3 id="request-tracker-title">Your latest request</h3>
+          <strong id="request-tracker-song"></strong>
+          <span id="request-tracker-status" role="status"></span>
+        </section>
         <div class="song-layout">
           <div class="song-browser">
             <div class="playlist-view-switch" aria-label="Playlist view">
@@ -527,6 +540,6 @@
     </footer>
 
     <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
-    <script type="module" src="./app.js?v=20261201-christmas-setback1"></script>
+    <script type="module" src="./app.js?v=20261215-playing-message"></script>
   </body>
 </html>

@@ -14,6 +14,7 @@ import com.remotefalcon.library.util.PluginQueueHelper;
 import com.remotefalcon.plugins.api.context.ShowContext;
 import com.remotefalcon.plugins.api.model.*;
 import com.remotefalcon.plugins.api.repository.PsaPlayHistoryRepository;
+import com.remotefalcon.plugins.api.repository.SongPlaybackRepository;
 
 import io.quarkus.logging.Log;
 import jakarta.enterprise.context.RequestScoped;
@@ -46,6 +47,9 @@ public class PluginService {
 
   @Inject
   PsaPlayHistoryRepository psaPlayHistoryRepository;
+
+  @Inject
+  SongPlaybackRepository songPlaybackRepository;
 
   @Inject
   @ConfigProperty(name = "sequence.limit")
@@ -109,8 +113,17 @@ public class PluginService {
       return defaultResponse;
     }
 
+    String nextName = nextRequest.getSequence().getName();
+    if (show.id != null && PluginQueueHelper.isSongLike(show, nextName)) {
+      try {
+        songPlaybackRepository.recordHandoff(show.id, nextName, nextRequest.getPlaybackReceipt());
+      } catch (MongoException error) {
+        LOG.warn("Could not record a song request handoff", error);
+      }
+    }
+
     return NextPlaylistResponse.builder()
-        .nextPlaylist(nextRequest.getSequence().getName())
+        .nextPlaylist(nextName)
         .playlistIndex(nextRequest.getSequence().getIndex())
         .build();
   }
@@ -168,17 +181,21 @@ public class PluginService {
   private boolean removePlayedJukeboxRequest(Show show, Request request) {
     Bson showFilter = Filters.eq("showToken", show.getShowToken());
     if (show.getJukeboxQueuePsa() == null) {
-      Show.mongoCollection().updateOne(showFilter, Updates.combine(
-          Updates.pull("requests", Filters.eq("position", request.getPosition())),
+      Bson requestedRow = Filters.and(Filters.eq("position", request.getPosition()),
+          Filters.eq("sequence.name", request.getSequence().getName()),
+          Filters.eq("playbackReceipt", request.getPlaybackReceipt()));
+      return Show.mongoCollection().updateOne(Filters.and(showFilter, Filters.elemMatch("requests", requestedRow)), Updates.combine(
+          Updates.pull("requests", requestedRow),
           Updates.set("sequences", show.getSequences()),
-          Updates.set("sequenceGroups", show.getSequenceGroups())));
-      return true;
+          Updates.set("sequenceGroups", show.getSequenceGroups()))).getMatchedCount() == 1;
     }
 
     String requesterKey = request.getQueueRequesterKey();
     Document matchesRequest = new Document("$and", List.of(
         new Document("$eq", List.of("$$queued.position", request.getPosition())),
         new Document("$eq", List.of("$$queued.sequence.name", new Document("$literal", request.getSequence().getName()))),
+        new Document("$eq", List.of(new Document("$ifNull", List.of("$$queued.playbackReceipt", "")),
+            request.getPlaybackReceipt() == null ? "" : request.getPlaybackReceipt())),
         new Document("$eq", List.of(new Document("$ifNull", List.of("$$queued.queueRequesterKey", "")),
             requesterKey == null ? "" : requesterKey))));
     Document remaining = new Document("$filter", new Document("input", "$requests")
@@ -190,6 +207,7 @@ public class PluginService {
         Filters.and(showFilter, Filters.elemMatch("requests", Filters.and(
             Filters.eq("position", request.getPosition()),
             Filters.eq("sequence.name", request.getSequence().getName()),
+            Filters.eq("playbackReceipt", request.getPlaybackReceipt()),
             Filters.eq("queueRequesterKey", requesterKey)))),
         List.of(new Document("$set", new Document("requests", remaining)
                 .append("sequences", new Document("$literal", show.getSequences()))
@@ -823,6 +841,14 @@ public class PluginService {
       );
     }
 
+    if (show.id != null) {
+      String reportedSong = StringUtils.trimToEmpty(reportedPlaylist);
+      try {
+        songPlaybackRepository.recordReport(show.id, reportedSong, PluginQueueHelper.isSongLike(show, reportedSong));
+      } catch (MongoException error) {
+        LOG.warn("Could not record a song playback report", error);
+      }
+    }
     return PluginResponse.builder().currentPlaylist(request.getPlaylist()).build();
   }
 

@@ -262,6 +262,15 @@ button, a { -webkit-tap-highlight-color: transparent; }
 
 .section-kicker { display: flex; gap: 12px; align-items: center; }
 .now-playing { padding: 18px 0 94px; }
+.recently-played, .request-tracker { padding: 14px 18px; border: 1px solid var(--line); background: var(--season-surface, var(--ink-soft)); }
+.recently-played[hidden], .request-tracker[hidden] { display: none; }
+.recently-played { margin-top: 10px; }
+.recently-played h3, .request-tracker h3 { margin: 0; color: var(--accent); font-size: 10px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; }
+.recently-played ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 10px 18px; list-style: none; padding: 0; margin: 10px 0 0; }
+.recently-played li { font-size: 12px; overflow-wrap: anywhere; }
+.recently-played li span { display: block; color: var(--muted); margin-top: 2px; }
+.request-tracker { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 16px; border-left: 2px solid var(--accent-hot); font-size: 13px; overflow-wrap: anywhere; }
+.request-tracker [role="status"] { margin-left: auto; color: var(--muted); }
 .signal-card { min-height: 142px; position: relative; display: grid; grid-template-columns: 150px minmax(185px, .8fr) minmax(170px, .72fr) minmax(240px, 1.25fr); align-items: center; gap: 0; overflow: hidden; border: 1px solid rgba(240,154,50,.42); background: linear-gradient(110deg, rgba(83,42,13,.43), rgba(21,17,14,.96) 33%, rgba(12,15,17,.98)); box-shadow: 0 18px 45px rgba(0,0,0,.28), inset 0 1px rgba(255,255,255,.025); padding: 24px 30px; }
 .signal-card::before { position: absolute; inset: 0; content: ""; pointer-events: none; background: radial-gradient(circle at 8% 50%, rgba(239,67,47,.13), transparent 20%), linear-gradient(90deg, transparent, rgba(240,154,50,.025), transparent); }
 .signal-card::after { content: ""; position: absolute; inset: auto -8% -180% 35%; height: 320%; border: 1px solid rgba(240,154,50,.11); transform: rotate(-10deg); }
@@ -629,6 +638,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
   .hero h1 { font-size: clamp(55px, 18vw, 78px); }.hero-summary { font-size: 15px; }.hero-actions { align-items: flex-start; flex-direction: column; }
   .hero-meta { justify-content: flex-start; font-size: 8px; }
   .now-playing { width: 100%; padding: 10px 0 44px; }
+  .request-tracker [role="status"] { width: 100%; }
   .signal-card { grid-template-columns: 86px 1fr; padding: 22px 18px; border-inline: 0; }
   .signal-status-block { grid-row: auto; font-size: 22px; }
   .status-station { min-height: 82px; padding: 0 0 0 20px; }
